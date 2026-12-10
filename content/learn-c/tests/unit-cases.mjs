@@ -380,4 +380,83 @@ int main() {
     exit(0);
     printf("after\\n");
 }` },
+  { name: 'struct：宣告、初始值、指定、傳值與回傳', src: H + `#include <string.h>
+struct Point { int x; int y; };
+typedef struct { char name[20]; int score; double avg; } Student;
+typedef struct Rect { struct Point lt, rb; } Rect;
+struct Point add(struct Point a, struct Point b) {
+    struct Point r = {a.x + b.x, a.y + b.y};
+    return r;
+}
+void bump(Student *s) { s->score += 10; s->avg = s->score / 2.0; }
+void noChange(struct Point p) { p.x = 100; }
+int area(Rect r) { return (r.rb.x - r.lt.x) * (r.rb.y - r.lt.y); }
+int main() {
+    struct Point p = {1, 2}, q;
+    q = p;
+    q.x = 10;
+    noChange(p);
+    printf("%d %d %d %d\\n", p.x, p.y, q.x, q.y);
+    struct Point s = add(p, q);
+    printf("%d %d %d\\n", s.x, s.y, add(p, q).y);
+    Student a[3] = {{"Amy", 90, 0}, {"Bob", 75}, {"Cat"}};
+    for (int i = 0; i < 3; i++) bump(&a[i]);
+    for (int i = 0; i < 3; i++) printf("%s %d %.1f\\n", a[i].name, a[i].score, a[i].avg);
+    strcpy(a[2].name, "Catherine");
+    printf("%s %zu %zu %zu %zu\\n", a[2].name, strlen(a[2].name), sizeof(Student), sizeof(struct Point), sizeof a);
+    Student *ps = a;
+    ps++;
+    printf("%s %c %d\\n", ps->name, (*ps).name[1], (int)(ps - a));
+    Rect r = {{0, 0}, {4, 5}};
+    printf("%d\\n", area(r));
+    Student t;
+    memset(&t, 0, sizeof t);
+    printf("[%s] %d %.2f\\n", t.name, t.score, t.avg);
+    Student best = a[0];
+    for (int i = 1; i < 3; i++) if (a[i].score > best.score) best = a[i];
+    Student tmp = a[0]; a[0] = a[1]; a[1] = tmp;
+    printf("best %s, %s %s\\n", best.name, a[0].name, a[1].name);
+    const struct Point cp = {7, 8};
+    struct Point *pp = &p;
+    pp->y = 99;
+    printf("%d %d\\n", cp.x + cp.y, p.y);
+    return 0;
+}` },
+  { name: 'struct：對齊與 sizeof、巢狀陣列、串列', src: H + `struct A { char c; int i; };
+struct B { char c; double d; char e; };
+struct C { char s[3]; short h; long long q; };
+struct D { int g[2][3]; struct A in[2]; char tag; };
+struct Node { int v; struct Node *next; };
+int main() {
+    printf("%zu %zu %zu %zu\\n", sizeof(struct A), sizeof(struct B), sizeof(struct C), sizeof(struct D));
+    struct D d = {{{1, 2, 3}, {4, 5, 6}}, {{'a', 1}, {'b', 2}}, 'z'};
+    int sum = 0;
+    for (int i = 0; i < 2; i++) for (int j = 0; j < 3; j++) sum += d.g[i][j];
+    printf("%d %c%d %c%d %c\\n", sum, d.in[0].c, d.in[0].i, d.in[1].c, d.in[1].i, d.tag);
+    struct D e = d;
+    e.in[1].i = 50;
+    printf("%d %d\\n", d.in[1].i, e.in[1].i);
+    struct Node n[4];
+    for (int i = 0; i < 4; i++) { n[i].v = i * i; n[i].next = i < 3 ? &n[i + 1] : NULL; }
+    for (struct Node *c = &n[0]; c != NULL; c = c->next) printf("%d ", c->v);
+    printf("\\n");
+    struct A z = {0};
+    printf("%d %d\\n", z.c, z.i);
+    return 0;
+}` },
+  { name: 'struct：scanf 讀進欄位、依欄位排序', input: '4\nAmy 90\nBob 72\nCat 90\nDan 85\n', src: H + `#include <string.h>
+typedef struct { char name[16]; int score; } Rec;
+int main() {
+    int n;
+    Rec r[10];
+    scanf("%d", &n);
+    for (int i = 0; i < n; i++) scanf("%s %d", r[i].name, &r[i].score);
+    for (int i = 0; i < n - 1; i++)
+        for (int j = 0; j < n - 1 - i; j++)
+            if (r[j].score < r[j + 1].score || (r[j].score == r[j + 1].score && strcmp(r[j].name, r[j + 1].name) > 0)) {
+                Rec t = r[j]; r[j] = r[j + 1]; r[j + 1] = t;
+            }
+    for (int i = 0; i < n; i++) printf("%d. %s %d\\n", i + 1, r[i].name, r[i].score);
+    return 0;
+}` },
 ];

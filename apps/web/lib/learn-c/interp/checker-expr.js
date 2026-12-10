@@ -43,6 +43,9 @@
           e.k === 'var' ? `要傳位址的話請寫 &${e.sym.name}` : '';
         this.err(e.line, `${what}：需要的是指標（${typeName(to)}），但給的是整數 ${typeName(from)}。${hint}`);
       }
+      if (from.k === 'struct' && sameType(to.to, from)) {
+        this.err(e.line, `${what}：需要的是指標（${typeName(to)}），但給的是整個 struct。要傳位址的話請寫 &${varName(e) || '變數'}`);
+      }
       this.err(e.line, `${what}：需要 ${typeName(to)}，但給的是 ${typeName(from)}`);
     }
     if (isArith(to)) {
@@ -52,6 +55,13 @@
         const hint = to.k === 'int' && to.size === 1 && from.to.k === 'int' && from.to.size === 1 ?
           '。字元要用單引號，例如 \'a\'；雙引號 "a" 是字串' : '';
         this.err(e.line, `${what}：需要 ${typeName(to)}，但給的是指標（${typeName(from)}）${hint}`);
+      }
+    }
+    if (to.k === 'struct') {
+      if (sameType(from, to)) return e;
+      if (from.k === 'struct') this.err(e.line, `${what}：${typeName(from)} 和 ${typeName(to)} 是不同的 struct，不能互相指定`);
+      if (isPtr(from) && sameType(from.to, to)) {
+        this.err(e.line, `${what}：需要 ${typeName(to)}，但給的是指標（${typeName(from)}）。要取出指標指的 struct 請寫 *${varName(e) || 'p'}`);
       }
     }
     this.err(e.line, `${what}：需要 ${typeName(to)}，但給的是 ${typeName(from)}`);
@@ -79,13 +89,15 @@
     if (isInt(e.ty)) return this.conv(e, promote(e.ty));
     return e;
   };
-  C.scaleOf = function (t) {                // 指標 +1 要跳過幾格（VLA 的話要執行時才知道）
+  C.scaleOf = function (t, line) {          // 指標 +1 要跳過幾格（VLA 的話要執行時才知道；一個 struct 佔好幾格）
     const f = [];
     let n = 1;
     while (t.k === 'arr') { if (t.vla !== undefined) f.push(t.vla); else n *= t.len; t = t.of; }
+    if (t.k === 'struct') n *= this.layout(t, line).cells;
     return f.length ? { n, slots: f } : n;
   };
   C.sizeOf = function (t, line) {
+    if (t.k === 'struct') return this.layout(t, line).size;
     if (t.k === 'fn') this.err(line, 'sizeof 不能用在函式上');
     if (t.k === 'void') this.err(line, 'sizeof(void) 沒有意義');
     if (t.k === 'arr') {
@@ -97,7 +109,9 @@
     return t.size;
   };
 
-  const varName = (e) => (e.k === 'var' ? e.sym.name : e.k === 'decay' && e.e.k === 'var' ? e.e.sym.name : null);
+  // 錯誤訊息裡顯示的名字：變數、struct 欄位（p.x、p->x）
+  const varName = (e) => (e.k === 'var' ? e.sym.name : e.k === 'member' ? e.name :
+    (e.k === 'decay' || e.k === 'conv') && (e.e.k === 'var' || e.e.k === 'member') ? varName(e.e) : null);
   const isStrLike = (e) => isPtr(e.ty) && e.ty.to.k === 'int' && e.ty.to.size === 1;
 
   // ---------- 運算式 ----------
@@ -121,7 +135,7 @@
         const e = this.expr(n.e);
         this.needModifiable(e, n.op);
         if (!isScalar(e.ty)) this.err(line, `${n.op} 只能用在數字或指標變數上`);
-        return { k: 'incdec', pre: n.k === 'pre', op: n.op, e, ty: e.ty, scale: isPtr(e.ty) ? this.scaleOf(e.ty.to) : 1, line };
+        return { k: 'incdec', pre: n.k === 'pre', op: n.op, e, ty: e.ty, scale: isPtr(e.ty) ? this.scaleOf(e.ty.to, line) : 1, line };
       }
       case 'cond': {
         const c = this.cond(n.c), a = this.rvAny(n.a), b = this.rvAny(n.b);
@@ -130,6 +144,7 @@
         else if (isPtr(a.ty) && (isPtr(b.ty) || this.isNull(b))) ty = a.ty;
         else if (isPtr(b.ty) && this.isNull(a)) ty = b.ty;
         else if (a.ty.k === 'void' && b.ty.k === 'void') ty = T.void;
+        else if (a.ty.k === 'struct' && sameType(a.ty, b.ty)) ty = a.ty;
         else this.err(line, `?: 兩邊的型態不一樣（${typeName(a.ty)} 和 ${typeName(b.ty)}）`);
         return { k: 'cond', c, a: this.conv(a, ty), b: this.conv(b, ty), ty, line };
       }
@@ -161,6 +176,7 @@
         return { k: 'sizeofDyn', n: s.n, slots: s.slots, ty: T.size_t, line };
       }
       case 'call': return this.call(n);
+      case 'member': return this.member(n);
       case 'index': {
         let a = this.rv(n.a), i = this.rv(n.i);
         if (isInt(a.ty) && isPtr(i.ty)) [a, i] = [i, a];
@@ -170,8 +186,11 @@
         }
         if (!isInt(i.ty)) this.err(line, `陣列的索引必須是整數，但這裡是 ${typeName(i.ty)}`);
         if (a.ty.to.k === 'void') this.err(line, 'void * 不能用 [ ] 取值，要先轉型');
-        return { k: 'index', base: a, i: this.conv(i, isPtr(i.ty) ? i.ty : promote(i.ty)), ty: a.ty.to, lv: true,
-          scale: this.scaleOf(a.ty.to), name: varName(a), line };
+        const out = { k: 'index', base: a, i: this.conv(i, isPtr(i.ty) ? i.ty : promote(i.ty)), ty: a.ty.to, lv: true,
+          scale: this.scaleOf(a.ty.to, line), name: varName(a), line };
+        // struct 裡的陣列欄位：知道它有幾格，執行時直接檢查索引（不然會默默讀到隔壁的欄位）
+        if (a.k === 'decay' && a.e.k === 'member' && a.e.ty.len != null) { out.lim = a.e.ty.len; out.limName = a.e.name; }
+        return out;
       }
     }
     this.err(line, '看不懂的運算式');
@@ -221,6 +240,7 @@
     if (e.k === 'str') this.err(e.line, '字串常數不能修改');
     if (e.ty.k === 'arr') this.err(e.line, '陣列不能用 = 整個賦值，要用迴圈一格一格複製（字串用 strcpy）');
     if (e.k === 'var' && e.sym.isConst) this.err(e.line, `${e.sym.name} 是 const（常數），不能修改`);
+    if (e.k === 'member' && e.cst) this.err(e.line, `${e.name} 屬於 const 的 struct，不能修改`);
   };
 
   C.binary = function (n) {
@@ -232,7 +252,7 @@
     if (op === '+' && isInt(lt) && isPtr(rt)) return this.padd(r, l, op, line);
     if (op === '-' && isPtr(lt) && isPtr(rt)) {
       if (!compatPtr(lt, rt)) this.err(line, `兩個不同型態的指標不能相減（${typeName(lt)} 和 ${typeName(rt)}）`);
-      return { k: 'psub', l, r, ty: T.long, scale: this.scaleOf(lt.to), line };
+      return { k: 'psub', l, r, ty: T.long, scale: this.scaleOf(lt.to, line), line };
     }
     if (CMP.has(op)) {
       if (isPtr(lt) || isPtr(rt)) {
@@ -269,6 +289,10 @@
     return { k: 'arith', op, l: this.conv(l, ty), r: this.conv(r, ty), ty, opTy: ty, line };
   };
   C.needArith = function (e, op) {
+    if (e.ty.k === 'struct') {
+      const nm = varName(e);
+      this.err(e.line, `「${op}」不能用在整個 struct${nm ? '（' + nm + '）' : ' '}上。struct 不能直接運算或比較，要一個欄位一個欄位處理，例如 a.x == b.x`);
+    }
     if (!isArith(e.ty)) {
       const nm = varName(e);
       this.err(e.line, `「${op}」不能用在 ${nm ? nm + '（' + typeName(e.ty) + '）' : typeName(e.ty)} 上` +
@@ -277,7 +301,7 @@
   };
   C.padd = function (p, i, op, line) {
     if (p.ty.to.k === 'void') this.err(line, 'void * 不能做加減，要先轉型');
-    return { k: 'padd', op, p, i: this.conv(i, CI.is64(i.ty) ? i.ty : T.int), ty: p.ty, scale: this.scaleOf(p.ty.to), line };
+    return { k: 'padd', op, p, i: this.conv(i, CI.is64(i.ty) ? i.ty : T.int), ty: p.ty, scale: this.scaleOf(p.ty.to, line), line };
   };
 
   C.assign = function (n) {
@@ -291,12 +315,47 @@
     const bop = n.op.slice(0, -1);
     const r = this.rv(n.r);
     if (isPtr(l.ty) && (bop === '+' || bop === '-') && isInt(r.ty)) {
-      return { k: 'passign', op: bop, l, r: this.conv(r, CI.is64(r.ty) ? r.ty : T.int), ty: l.ty, scale: this.scaleOf(l.ty.to), line };
+      return { k: 'passign', op: bop, l, r: this.conv(r, CI.is64(r.ty) ? r.ty : T.int), ty: l.ty, scale: this.scaleOf(l.ty.to, line), line };
     }
     this.needArith(l, n.op); this.needArith(r, n.op);
     if (INT_ONLY.has(bop) && !(isInt(l.ty) && isInt(r.ty))) this.err(line, `${n.op} 只能用在整數上`);
     const opTy = bop === '<<' || bop === '>>' ? promote(l.ty) : uac(l.ty, r.ty);
     return { k: 'assign', op: bop, l, r: this.conv(r, bop === '<<' || bop === '>>' ? promote(r.ty) : opTy), opTy, ty: l.ty, line };
+  };
+
+  // p.x 和 p->x：結果是欄位所在的格子（off = 欄位在 struct 裡的第幾格）
+  C.member = function (n) {
+    const line = n.line, op = n.arrow ? '->' : '.';
+    let base, bn;
+    if (n.arrow) {
+      const p = this.rv(n.e);
+      bn = varName(p);
+      if (p.ty.k === 'struct') this.err(line, `${bn || '這個值'} 是 struct（不是指標），要用 . 取欄位：${bn || 'p'}.${n.name}`);
+      if (!isPtr(p.ty) || p.ty.to.k !== 'struct') {
+        this.err(line, `-> 只能用在指向 struct 的指標上，但${bn ? ' ' + bn + ' 是' : '這裡是'} ${typeName(p.ty)}`);
+      }
+      base = { k: 'deref', e: p, ty: p.ty.to, lv: true, line };
+    } else {
+      base = this.expr(n.e);
+      bn = varName(base) || (base.k === 'index' && base.name ? `${base.name}[…]` : null);
+      if (isPtr(base.ty) && base.ty.to.k === 'struct') {
+        this.err(line, `${bn || '這個值'} 是指向 struct 的指標，要用 -> 取欄位：${bn || 'p'}->${n.name}（或 (*${bn || 'p'}).${n.name}）`);
+      }
+      if (base.ty.k !== 'struct') {
+        this.err(line, `${bn ? bn + ' 是 ' + typeName(base.ty) + '，' : ''}不是 struct，不能用 . 取欄位`);
+      }
+    }
+    const st = this.layout(base.ty, line);
+    const f = st.flds.find((x) => x.name === n.name);
+    if (!f) {
+      const names = st.flds.map((x) => x.name);
+      const close = names.find((x) => x.toLowerCase() === n.name.toLowerCase()) ||
+        names.find((x) => x.length > 2 && (x.startsWith(n.name) || n.name.startsWith(x) || [...x].sort().join('') === [...n.name].sort().join('')));
+      this.err(line, `${st.name} 沒有叫 ${n.name} 的欄位（欄位有：${names.join('、')}）` + (close ? `，是不是想寫 ${close}？` : ''));
+    }
+    if (!base.lv && f.ty.k === 'arr') this.err(line, '練習環境不支援直接取用函式回傳值裡的陣列欄位，請先把結果存到變數');
+    const cst = (base.k === 'var' && base.sym.isConst) || !!base.cst;
+    return { k: 'member', base, off: f.co, ty: f.ty, lv: base.lv, name: `${bn || '…'}${op}${n.name}`, cst, line };
   };
 
   C.unary = function (n) {
@@ -349,6 +408,9 @@
     const args = n.args.map((a, i) => {
       const e = this.rv(a);
       if (i < np) return this.assignConv(e, lib.params[i], `${name} 的第 ${i + 1} 個參數`);
+      if (e.ty.k === 'struct') {
+        this.err(e.line, `${name} 不能直接${lib.fmt === 'scanf' ? '讀' : '印'}整個 struct，要一個欄位一個欄位處理，例如 ${varName(e) || 'p'}.x`);
+      }
       const p = this.promoteArg(e);
       info.push({ ty: p.ty, orig: e.ty });
       return p;

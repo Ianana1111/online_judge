@@ -53,8 +53,21 @@ export function buildPlayer(host, code, r) {
   if (r.traceCut) endMsg.push(`<p class="muted">只記錄了前 ${N} 步，後面的步驟沒有顯示。</p>`);
   if (r.error) endMsg.push(`<div class="res-err"><strong>${STATUS_TEXT[r.status]}</strong><p>第 ${r.error.line} 行：${inline(r.error.msg)}</p></div>`);
 
+  // struct：一個欄位一欄；struct 陣列每個元素一列
+  function structHtml(v, prev) {
+    const pr = prev && prev.rows ? prev.rows : null;
+    const head = `<tr>${v.labels ? "<th></th>" : ""}${v.cols.map((c) => `<th>.${esc(c)}</th>`).join("")}</tr>`;
+    const body = v.rows.map((row, i) => `<tr>${v.labels ? `<th>${esc(v.labels[i])}</th>` : ""}${row.map((c, j) => {
+      const was = pr && pr[i] && pr[i][j] !== c;
+      return `<td class="${c === "?" ? "dim" : ""}${was ? " chg" : ""}">${esc(c)}</td>`;
+    }).join("")}</tr>`).join("");
+    const extra = v.total ? `<span class="muted">（共 ${v.total} 個元素，只顯示前 ${v.rows.length} 個）</span>` : "";
+    return `<div class="pv arr"><div><span class="pv-n">${esc(v.name)}</span><span class="pv-t">${esc(v.type)}</span>${extra}</div><table class="pa ps"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+  }
+
   function varHtml(v, prev) {
-    const changed = prev && (prev.val !== v.val || (prev.cells && prev.cells.join("\u0001") !== v.cells.join("\u0001")));
+    if (v.rows) return structHtml(v, prev);
+    const changed = prev && (prev.val !== v.val || (prev.cells && v.cells && prev.cells.join("\u0001") !== v.cells.join("\u0001")));
     if (!v.cells) {
       return `<div class="pv${changed ? " chg" : ""}"><span class="pv-n">${esc(v.name)}</span><span class="pv-t">${esc(v.type)}</span><span class="pv-v">${esc(v.val)}</span></div>`;
     }

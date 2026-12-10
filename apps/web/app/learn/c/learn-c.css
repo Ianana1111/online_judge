@@ -347,6 +347,8 @@
 .lm-root .pa td.dim { color: var(--ink-3); background: repeating-linear-gradient(135deg, #F7F9FC 0 6px, #EDF0F5 6px 12px); }
 .lm-root .chg { animation: flash 1s ease-out; background: var(--amber-soft); }
 .lm-root .pa td.chg { background: var(--amber-soft); }
+.lm-root .pa.ps td { padding: 0 8px; white-space: nowrap; }
+.lm-root .pa.ps th { text-align: left; padding: 0 8px; }
 @keyframes flash { from { background: #F7D58A; } }
 .lm-root .pl-note { margin: 10px 0 0; font-size: 15px; }
 .lm-root .pl-ln { display: inline-block; background: var(--ink); color: #fff; border-radius: 5px; font-size: 12px; padding: 0 7px; margin-right: 8px; line-height: 20px; }

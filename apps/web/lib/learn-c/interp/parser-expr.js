@@ -102,7 +102,11 @@
         this.next();
         e = { k: 'post', op: t.v, e, line: t.line };
       } else if (t.v === '.' || t.v === '->') {
-        this.fail(t, `練習環境暫不支援 struct（${t.v} 運算子）`);
+        this.next();
+        const m = this.peek();
+        if (m.t !== 'id') this.fail(m, `${t.v} 後面要接欄位名稱，例如 p${t.v}x`);
+        this.next();
+        e = { k: 'member', e, name: m.v, arrow: t.v === '->', line: t.line };
       } else return e;
     }
   };

@@ -209,6 +209,7 @@
   // 用重複的 byte 填滿記憶體（memset）
   CI.memset = function (ctx, p, c, n, line) {
     if (!p.b) throw new RErr(line, p.o === 0 ? 'memset 用了空指標（NULL）' : 'memset 用了無效的指標');
+    if (p.b.lt) return memsetStruct(ctx, p, c, n, line);
     const et = p.b.et, cells = Math.floor(n / et.size);
     if (p.o < 0 || p.o + cells > p.b.n) {
       throw new RErr(line, `memset 寫超過了${CI.blockDesc(p.b)}的範圍：要設定 ${n} bytes，但從這個位置開始只剩 ${(p.b.n - p.o) * et.size} bytes`);
@@ -220,6 +221,23 @@
     for (let i = 0; i < cells; i++) p.b.c[p.o + i] = v;
     return p;
   };
+
+  // struct（或 struct 陣列）：依 byte 範圍設定每個欄位，例如 memset(&p, 0, sizeof(p))
+  function memsetStruct(ctx, p, c, n, line) {
+    const b = p.b, total = (b.n / b.L) * b.esz;
+    const start = p.o >= 0 && p.o < b.n ? CI.cellAddr(b, p.o) - b.addr : -1;
+    if (start < 0 || start + n > total) {
+      throw new RErr(line, `memset 寫超過了${CI.blockDesc(b)}的範圍：要設定 ${n} bytes，但從這個位置開始只剩 ${Math.max(total - start, 0)} bytes`);
+    }
+    let pattern = 0n;
+    for (let i = 0; i < 8; i++) pattern = (pattern << 8n) | BigInt(c & 255);
+    for (let o = p.o; o < b.n; o++) {
+      const t = CI.cellTy(b, o), at = CI.cellAddr(b, o) - b.addr;
+      if (at + t.size > start + n) break;
+      b.c[o] = t.k === 'ptr' ? ((c & 255) === 0 ? NULLP : { b: null, o: 1 }) : reinterpret(pattern, T.ullong, t);
+    }
+    return p;
+  }
 
   Object.assign(CI, { LIB, CONST });
 })(globalThis.CInterpParts || (globalThis.CInterpParts = {}));

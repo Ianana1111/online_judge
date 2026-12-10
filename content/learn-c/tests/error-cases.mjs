@@ -98,8 +98,8 @@ int main() {
 }` },
   { name: '找不到 main', status: 'compile', has: 'main', src: `#include <stdio.h>
 int mian() { return 0; }` },
-  { name: 'struct 暫不支援', status: 'compile', line: 2, has: 'struct', src: `#include <stdio.h>
-struct P { int x; };
+  { name: 'union 暫不支援', status: 'compile', line: 2, has: 'union', src: `#include <stdio.h>
+union P { int x; };
 int main() { return 0; }` },
   { name: '全形分號', status: 'compile', line: 3, has: '全形', src: `#include <stdio.h>
 int main() {
@@ -313,4 +313,85 @@ int main() {
     f(a);
     return 0;
 }` },
+  // ---------- struct ----------
+  { name: 'struct 定義後面少分號', status: 'compile', line: 2, has: ['}', '分號'], src: `#include <stdio.h>
+struct P { int x; int y; }
+int main() { return 0; }` },
+  { name: 'struct 欄位後面少分號', status: 'compile', line: 2, has: '欄位', src: `#include <stdio.h>
+struct P { int x int y; };
+int main() { return 0; }` },
+  { name: '少寫 struct 關鍵字', status: 'compile', line: 4, has: ['struct P', 'typedef'], src: `#include <stdio.h>
+struct P { int x; };
+int main() {
+    P p;
+    return 0;
+}` },
+  { name: '指標要用 ->', status: 'compile', line: 5, has: '->', src: `#include <stdio.h>
+struct P { int x; };
+int main() {
+    struct P p = {1}, *q = &p;
+    printf("%d\\n", q.x);
+    return 0;
+}` },
+  { name: 'struct 變數要用 .', status: 'compile', line: 5, has: 'p.x', src: `#include <stdio.h>
+struct P { int x; };
+int main() {
+    struct P p = {1};
+    printf("%d\\n", p->x);
+    return 0;
+}` },
+  { name: '欄位名稱拼錯', status: 'compile', line: 5, has: ['沒有叫 nmae', 'name'], src: `#include <stdio.h>
+struct P { int id; char name[10]; };
+int main() {
+    struct P p = {1, "Amy"};
+    printf("%s\\n", p.nmae);
+    return 0;
+}` },
+  { name: 'struct 不能用 == 比較', status: 'compile', line: 5, has: '一個欄位一個欄位', src: `#include <stdio.h>
+struct P { int x; };
+int main() {
+    struct P a = {1}, b = {1};
+    if (a == b) printf("same\\n");
+    return 0;
+}` },
+  { name: 'printf 不能印整個 struct', status: 'compile', line: 5, has: '整個 struct', src: `#include <stdio.h>
+struct P { int x; };
+int main() {
+    struct P a = {1};
+    printf("%d\\n", a);
+    return 0;
+}` },
+  { name: 'struct 欄位沒給值', status: 'runtime', line: 6, has: '`a.y`', src: `#include <stdio.h>
+struct P { int x; int y; };
+int main() {
+    struct P a;
+    a.x = 1;
+    printf("%d\\n", a.y);
+    return 0;
+}` },
+  { name: 'struct 的陣列欄位越界', status: 'runtime', line: 6, has: '`a.name[5]`', src: `#include <stdio.h>
+struct P { char name[5]; int age; };
+int main() {
+    struct P a = {"Amy", 3};
+    int i = 5;
+    a.name[i] = 'x';
+    return 0;
+}` },
+  { name: 'scanf 字串太長放不進欄位', status: 'runtime', line: 5, has: 'a.name', input: 'Alexander', src: `#include <stdio.h>
+struct P { char name[5]; int age; };
+int main() {
+    struct P a;
+    scanf("%s", a.name);
+    return 0;
+}` },
+  { name: '要傳 struct 的位址', status: 'compile', line: 5, has: '&a', src: `#include <stdio.h>
+struct P { int x; };
+void f(struct P *p) { p->x = 1; }
+int main() {
+    struct P a; f(a);
+    return 0;
+}` },
+  { name: 'struct 不能包含自己', status: 'compile', line: 2, has: '指標', src: `#include <stdio.h>
+struct N { int v; struct N next; };
+int main() { struct N n; return 0; }` },
 ];

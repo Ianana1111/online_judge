@@ -67,6 +67,7 @@
       case 'arr': return (a.len == null || b.len == null || a.len === b.len) && sameType(a.of, b.of);
       case 'fn': return sameType(a.ret, b.ret) && a.params.length === b.params.length &&
         a.params.every((p, i) => sameType(p, b.params[i]));
+      case 'struct': return false;          // 每個 struct 定義都是不同的型態（同一個定義在上面 a === b 就成立了）
     }
     return false;
   }
@@ -117,8 +118,18 @@
   // ---------- 值的表示法 ----------
   // ≤ 4 bytes 的整數：JS number；8 bytes 的整數：BigInt；浮點數：number（float 用 Math.fround）
   // 指標：{ b: 記憶體區塊或 null, o: 格子的位移 }
+  // struct：攤平成一排格子（每個欄位、欄位陣列的每一格各佔一格），值是這排格子的複本（JS 陣列）
   const NULLP = Object.freeze({ b: null, o: 0 });
-  const addrOf = (p) => (p.b ? p.b.addr + p.o * p.b.esz : p.o);
+  // 第 o 格的實際位址：struct 的區塊要加上欄位的 byte 位移（含對齊用的空隙）
+  function cellAddr(b, o) {
+    if (!b.lt) return b.addr + o * b.esz;
+    const L = b.L, e = Math.floor(o / L);
+    return b.addr + e * b.esz + b.lb[o - e * L];
+  }
+  const addrOf = (p) => (p.b ? cellAddr(p.b, p.o) : p.o);
+  // 對齊：基本型態對齊到自己的大小，陣列跟元素一樣，struct 跟最大的欄位一樣
+  const alignOf = (t) => (t.k === 'arr' ? alignOf(t.of) : t.k === 'struct' ? t.align : Math.min(t.size, 16));
+  const cellsOf = (t) => (t.k === 'arr' ? t.len * cellsOf(t.of) : t.k === 'struct' ? t.cells : 1);
 
   function wrapper(t) {
     if (t.isBool) return (v) => (v !== 0 ? 1 : 0);
@@ -212,7 +223,7 @@
   }
 
   Object.assign(CI, {
-    CErr, RErr, Limit, Exit, T, TYPEDEFS, ptr, arr, fn, NULLP, addrOf,
+    CErr, RErr, Limit, Exit, T, TYPEDEFS, ptr, arr, fn, NULLP, addrOf, cellAddr, alignOf, cellsOf,
     isInt, isFloat, isArith, isPtr, isScalar, is64, sameType, typeName, arrDims, scalarOf,
     promote, unsignedOf, uac, wrapper, makeConv, zeroOf, reinterpret, overwriteLow,
   });

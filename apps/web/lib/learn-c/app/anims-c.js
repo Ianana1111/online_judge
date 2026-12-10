@@ -1,4 +1,4 @@
-/* ---------- 觀念動畫（第 9～13 章） ---------- */
+/* ---------- 觀念動畫（第 9～14 章） ---------- */
 
 // 第 9 章：字元就是整數；'7' - '0' 是 ASCII 表上的距離
 import { cellRow, defineAnim } from "./anim-core.js";
@@ -91,7 +91,7 @@ import { esc } from "./util.js";
   walk(4, 0);
   steps.push({ text: "另一個例子：`fib(n) = fib(n-1) + fib(n-2)`。來看 fib(4) 會呼叫哪些函式。", s: { part: 1, shown: 1 } });
   steps.push({ text: "照呼叫的順序展開……", s: { part: 1, shown: 5 } });
-  steps.push({ text: `全部展開一共呼叫了 ${tree.length} 次。紅色的是**重複算的**：fib(2) 算了 2 次、fib(1) 算了 3 次。n 越大重複越多，所以這種寫法很慢，要改用陣列預先建表（第 13 章技巧 5）。`, s: { part: 1, shown: tree.length, dup: true } });
+  steps.push({ text: `全部展開一共呼叫了 ${tree.length} 次。紅色的是**重複算的**：fib(2) 算了 2 次、fib(1) 算了 3 次。n 越大重複越多，所以這種寫法很慢，要改用陣列預先建表（「解題技巧整理」的技巧 5）。`, s: { part: 1, shown: tree.length, dup: true } });
   defineAnim("recursion", {
     title: "遞迴：自己呼叫自己",
     steps,
@@ -145,7 +145,7 @@ import { esc } from "./util.js";
   });
 })();
 
-// 第 13 章：一直除以 2，餘數由下往上讀就是二進位
+// 第 14 章：一直除以 2，餘數由下往上讀就是二進位
 (function () {
   const rows = [];
   let n = 21;
@@ -166,7 +166,7 @@ import { esc } from "./util.js";
   });
 })();
 
-// 第 13 章：1-P9 貪婪法：從最大的費氏數開始拿
+// 第 14 章：1-P9 貪婪法：從最大的費氏數開始拿
 (function () {
   const fib = [1, 2, 3, 5, 8, 13];
   const steps = [{ text: "把 17 寫成費氏進位。可以用的費氏數：1、2、3、5、8、13（21 已經超過 17）。從**最大的**開始試。", s: { k: fib.length, x: 17, bits: [] } }];
@@ -194,7 +194,7 @@ import { esc } from "./util.js";
   });
 })();
 
-// 第 13 章：0-P5 Cola 的模擬：3 個空瓶換 1 瓶，最後借 1 個
+// 第 14 章：0-P5 Cola 的模擬：3 個空瓶換 1 瓶，最後借 1 個
 (function () {
   const st = (full, empty, drunk, borrow, text) => ({ text, s: { full, empty, drunk, borrow } });
   defineAnim("cola-sim", {

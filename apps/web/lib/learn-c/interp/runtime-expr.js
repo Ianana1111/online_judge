@@ -1,7 +1,7 @@
 // 把運算式的 AST「編譯」成 JS 函式（closure）：每個函式收到目前的 frame（區塊陣列），回傳值。
 (function (CI) {
   'use strict';
-  const { RErr, T, makeConv, addrOf, is64, rd, wr, p0, NULLP, uninit } = CI;
+  const { RErr, T, makeConv, addrOf, is64, rd, wr, p0, NULLP, uninit, loadStruct, storeStruct } = CI;
 
   const div0 = (line, op) => { throw new RErr(line, op === '%' ? '除以 0：% 的右邊是 0' : '除以 0'); };
 
@@ -90,6 +90,19 @@
     const f = this.e(n);
     return is64(n.ty) ? (fr) => Number(f(fr)) : f;
   };
+  // struct 的陣列欄位（p.name[i]）：索引要在 0 ~ 長度-1 之間
+  P.limIdx = function (n) {
+    const i = this.idx(n.i);
+    if (n.lim === undefined) return i;
+    const lim = n.lim, nm = n.limName, line = n.line;
+    return (fr) => {
+      const v = i(fr);
+      if (v < 0 || v >= lim) {
+        throw new RErr(line, `存取 \`${nm}[${v}]\` 超出範圍，\`${nm}\` 只有 \`${nm}[0]\` ~ \`${nm}[${lim - 1}]\`。真正的 C 不會幫你檢查，只會默默讀寫到別的欄位。`);
+      }
+      return v;
+    };
+  };
   // 變數所在的區塊（全域變數放在 ctx.G）
   P.blockOf = function (sym) {
     const s = sym.slot;
@@ -104,9 +117,13 @@
       case 'str': { const ctx = this.ctx, si = n.si; return () => p0(ctx.strBlocks[si]); }
       case 'deref': return this.e(n.e);
       case 'index': {
-        const base = this.e(n.base), i = this.idx(n.i), sc = this.scale(n.scale);
+        const base = this.e(n.base), i = this.limIdx(n), sc = this.scale(n.scale);
         if (typeof n.scale === 'number') { const k = n.scale; return (fr) => { const p = base(fr); return { b: p.b, o: p.o + i(fr) * k }; }; }
         return (fr) => { const p = base(fr); return { b: p.b, o: p.o + i(fr) * sc(fr) }; };
+      }
+      case 'member': {
+        const a = this.addr(n.base), off = n.off;
+        return (fr) => { const p = a(fr); return p.b === null ? p : { b: p.b, o: p.o + off }; };
       }
     }
     throw new Error('not an lvalue: ' + n.k);
@@ -115,6 +132,10 @@
   // 讀一個 lvalue 的值
   P.load = function (n) {
     const line = n.line, ty = n.ty;
+    if (ty.k === 'struct') {
+      const a = this.addr(n), L = ty.cells;
+      return (fr) => loadStruct(a(fr), L, line);
+    }
     if (n.k === 'var') {
       const s = n.sym.slot;
       if (n.sym.g) {
@@ -124,7 +145,7 @@
       return (fr) => { const b = fr[s], v = b.c[0]; if (v === undefined) uninit(b, 0, line); return v; };
     }
     if (n.k === 'index') {
-      const base = this.e(n.base), i = this.idx(n.i);
+      const base = this.e(n.base), i = this.limIdx(n);
       if (typeof n.scale === 'number' && n.scale === 1) return (fr) => { const p = base(fr); return rd(p, ty, line, p.o + i(fr)); };
       const sc = this.scale(n.scale);
       return (fr) => { const p = base(fr); return rd(p, ty, line, p.o + i(fr) * sc(fr)); };
@@ -161,6 +182,17 @@
     switch (n.k) {
       case 'num': { const v = n.v; return () => v; }
       case 'var': case 'index': case 'deref': return this.load(n);
+      case 'member': {
+        if (n.base.lv) return this.load(n);
+        // 函式回傳的 struct（不在記憶體裡）：直接從值裡拿出欄位
+        const b = this.e(n.base), off = n.off;
+        if (n.ty.k === 'struct') { const L = n.ty.cells; return (fr) => b(fr).slice(off, off + L); }
+        return (fr) => {
+          const v = b(fr)[off];
+          if (v === undefined) throw new RErr(line, `回傳的 struct 裡，欄位 ${n.name.replace(/^.*?(\.|->)/, '')} 還沒給值（裡面是垃圾值）`);
+          return v;
+        };
+      }
       case 'decay': return this.addr(n.e);
       case 'addr': return this.addr(n.e);
       case 'conv': {
@@ -219,6 +251,10 @@
 
   P.assign = function (n) {
     const r = this.e(n.r), line = n.line;
+    if (n.op === '=' && n.ty.k === 'struct') {
+      const a = this.addr(n.l), L = n.ty.cells;
+      return (fr) => { const p = a(fr), v = r(fr); storeStruct(p, L, line, v); return v; };
+    }
     if (n.op === '=') {
       if (n.l.k === 'var') {
         const blk = this.blockOf(n.l.sym);

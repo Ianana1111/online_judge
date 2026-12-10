@@ -2,7 +2,7 @@
 // 語句的 closure 回傳 0（正常）、BRK、CNT 或 RET。
 (function (CI) {
   'use strict';
-  const { RErr, Limit, T, typeName, newBlock, zeroOf, wrapper, record, valView, arrDims } = CI;
+  const { RErr, Limit, T, typeName, newBlock, wrapper, record, valView, arrDims } = CI;
   const BRK = 1, CNT = 2, RET = 3;
   const MAX_DEPTH = 3000;
   const P = CI.Compiler.prototype;
@@ -26,14 +26,25 @@
   // 依初始值的計畫，把區塊的格子填好
   P.initFiller = function (init, ty) {
     if (!init) return null;
-    if (init.k === 'expr') { const e = this.e(init.e); return (b, fr) => { b.c[0] = e(fr); }; }
-    const z = zeroOf(CI.scalarOf(ty));
+    if (init.k === 'expr') {
+      const e = this.e(init.e);
+      if (ty.k === 'struct') { const L = ty.cells; return (b, fr) => { const v = e(fr); for (let i = 0; i < L; i++) b.c[i] = v[i]; }; }
+      return (b, fr) => { b.c[0] = e(fr); };
+    }
     if (init.k === 'str') {
       const w = wrapper(CI.scalarOf(ty)), bytes = init.bytes.map(w);
-      return (b) => { b.c.fill(z); for (let i = 0; i < bytes.length; i++) b.c[i] = bytes[i]; };
+      return (b) => { CI.zeroFill(b); for (let i = 0; i < bytes.length; i++) b.c[i] = bytes[i]; };
     }
-    const items = init.items.map((it) => ({ off: it.off, f: this.e(it.e) }));
-    return (b, fr) => { b.c.fill(z); for (const it of items) b.c[it.off] = it.f(fr); };
+    // 沒寫到的格子都是 0；copy 的項目是整個 struct 的值
+    const items = init.items.map((it) => ({ off: it.off, f: this.e(it.e), copy: it.copy || 0 }));
+    return (b, fr) => {
+      CI.zeroFill(b);
+      for (const it of items) {
+        if (!it.copy) { b.c[it.off] = it.f(fr); continue; }
+        const v = it.f(fr);
+        for (let j = 0; j < it.copy; j++) b.c[it.off + j] = v[j];
+      }
+    };
   };
 
   P.s = function (n, note) {
@@ -188,7 +199,8 @@
       const fr = new Array(info.nslots), sp = ctx.sp, params = info.params;
       for (let i = 0; i < params.length; i++) {
         const p = params[i], b = newBlock(ctx, p.name, p.ty, null, 'stack');
-        b.c[0] = args[i];
+        if (p.ty.k === 'struct') { for (let j = 0; j < b.n; j++) b.c[j] = args[i][j]; }   // struct 傳的是整份複本
+        else b.c[0] = args[i];
         fr[p.slot] = b;
       }
       for (const v of info.vlaRt) {
@@ -233,7 +245,7 @@
     // 全域變數和 static 變數：沒給初始值的都是 0
     for (const g of prog.globals) {
       const b = newBlock(ctx, g.sym.name, g.ty, dimsOf(g.ty, null), 'global');
-      b.c.fill(zeroOf(CI.scalarOf(g.ty)));
+      CI.zeroFill(b);
       const fill = comp.initFiller(g.init, g.ty);
       if (fill) fill(b, null);
       ctx.G[g.sym.slot] = b;

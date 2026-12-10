@@ -172,6 +172,21 @@ int main() {
     if (tr[3].frames[0].vars.map((v) => v.name).join(',') !== 's,k') return '迴圈裡應該看得到 s 和 k';
     if (tr[tr.length - 3].frames[0].vars.some((v) => v.name === 'k')) return '離開迴圈後 k 應該消失';
   });
+  check('struct 的變數顯示', `#include <stdio.h>
+typedef struct { char name[8]; int score; } Student;
+void up(Student *s) { s->score += 5; }
+int main() {
+    Student a[2] = {{"Amy", 90}, {"Bob", 80}};
+    Student *q = &a[1];
+    up(q);
+    return 0;
+}`, (tr) => {
+    const inUp = tr.find((t) => t.frames.length === 2 && t.note.startsWith('呼叫 up'));
+    if (!inUp || inUp.note !== '呼叫 up(→ a[1])') return '呼叫 up 的說明不對：' + (inUp && inUp.note);
+    const a = tr[tr.length - 2].frames[0].vars.find((v) => v.name === 'a');
+    if (!a || a.cols.join() !== 'name,score' || a.labels.join() !== '[0],[1]') return 'a 應該顯示成欄位表格：' + JSON.stringify(a);
+    if (a.rows.map((r) => r.join(' ')).join('|') !== '"Amy" 90|"Bob" 85') return 'a 的值不對：' + JSON.stringify(a.rows);
+  });
   check('函式呼叫與陣列', `#include <stdio.h>
 int add(int a, int b) {
     return a + b;

@@ -78,7 +78,11 @@
   // ---------- 型態解析（陣列大小） ----------
   // kind：'global' | 'local' | 'param' | 'cast'；inner = 是不是內層的維度。VLA 的大小算式放進 vla 清單
   C.resolveType = function (ty, kind, line, vla, hasInit, inner) {
-    if (ty.k === 'ptr') return ptr(this.resolveType(ty.to, kind === 'param' ? 'param' : 'cast', line, vla, false, true));
+    if (ty.k === 'ptr') {
+      if (ty.to.k === 'struct') return ptr(ty.to);     // 指向 struct 的指標：struct 可以還沒定義完（例如 struct Node *next;）
+      return ptr(this.resolveType(ty.to, kind === 'param' ? 'param' : 'cast', line, vla, false, true));
+    }
+    if (ty.k === 'struct') return this.layout(ty, line);
     if (ty.k !== 'arr') return ty;
     const of = this.resolveType(ty.of, kind, line, vla, false, true);
     if (of.k === 'void') this.err(line, '不能宣告 void 的陣列');
@@ -96,15 +100,65 @@
       return CI.arr(of, n);
     }
     if (kind === 'global') this.err(line, '全域陣列的大小必須是常數（例如 100 或 #define 的名字）');
+    if (kind === 'field') this.err(line, 'struct 欄位的陣列大小必須是常數（例如 20 或 #define 的名字）');
     if (kind === 'cast') this.err(line, '練習環境不支援這種寫法（大小是變數的陣列型態）');
     const slot = this.newSlot();
     vla.push({ slot, e: this.conv(e, T.long), line });
     return { k: 'arr', of, len: null, vla: slot, size: null };
   };
+  // ---------- struct 的記憶體配置 ----------
+  // 算出每個欄位的 byte 位移（含對齊，和 gcc 一樣），再把整個 struct 攤平成一排格子：
+  // lt 每格的型態、lb 每格的 byte 位移、lp 每格的名字（.name[3]）、rs/re 每格所在陣列欄位的範圍（越界檢查用）
+  C.layout = function (st, line) {
+    if (st.cells !== undefined) return st;
+    if (!st.fields) this.err(line, `${st.name} 還沒有定義欄位：要先寫 struct ${st.tag} { … }; 才能使用`);
+    if (st.laying) this.err(line, `${st.name} 不能包含自己（要用指標，例如 struct ${st.tag} *next;）`);
+    st.laying = true;
+    const flds = [], lt = [], lb = [], lp = [], rs = [], re = [];
+    const push = (t, boff, path, r) => {
+      const k = lt.length;
+      lt.push(t); lb.push(boff); lp.push(path); rs.push(r ? r.s : k); re.push(r ? r.e : k + 1);
+    };
+    const idxPath = (dims, i) => {
+      const parts = [];
+      for (let d = dims.length - 1; d >= 0; d--) { parts.unshift(i % dims[d]); i = Math.floor(i / dims[d]); }
+      return parts.map((x) => `[${x}]`).join('');
+    };
+    const flat = (t, boff, path) => {
+      if (t.k === 'struct') { for (const f of t.flds) flat(f.ty, boff + f.off, `${path}.${f.name}`); return; }
+      if (t.k !== 'arr') { push(t, boff, path, null); return; }
+      const d = CI.arrDims(t), n = d.dims.reduce((x, y) => x * y, 1);
+      const r = d.base.k === 'struct' ? null : { s: lt.length, e: lt.length + n };
+      for (let i = 0; i < n; i++) {
+        if (r) push(d.base, boff + i * d.base.size, path + idxPath(d.dims, i), r);
+        else flat(d.base, boff + i * d.base.size, path + idxPath(d.dims, i));
+      }
+    };
+    let off = 0, align = 1;
+    for (const f of st.fields) {
+      if (flds.some((x) => x.name === f.name)) this.err(f.line, `${st.name} 裡有兩個欄位都叫 ${f.name}`);
+      if (f.ty.k === 'void') this.err(f.line, `欄位 ${f.name} 不能是 void 型態`);
+      const ty = this.resolveType(f.ty, 'field', f.line, [], false);
+      const a = CI.alignOf(ty);
+      off = Math.ceil(off / a) * a;
+      align = Math.max(align, a);
+      const fd = { name: f.name, ty, off, co: lt.length };
+      flat(ty, off, `.${f.name}`);
+      if (lt.length > 5000000) this.err(f.line, `${st.name} 太大了，練習環境最多 500 萬格`);
+      fd.cells = lt.length - fd.co;
+      flds.push(fd);
+      off += ty.size;
+    }
+    Object.assign(st, { flds, lt, lb, lp, rs, re, lz: lt.map(CI.zeroOf), cells: lt.length, align, size: Math.ceil(off / align) * align });
+    st.laying = false;
+    return st;
+  };
+
   C.hasVla = function (t) { while (t.k === 'arr') { if (t.vla !== undefined) return true; t = t.of; } return false; };
 
   // ---------- 初始值 ----------
-  // 回傳 { k: 'list', items: [{ off, e }] } 或 { k: 'str', bytes }；必要時補上陣列長度
+  // 陣列或 struct 的初始值，回傳 { k: 'list', items: [{ off, e, copy? }] } 或 { k: 'str', bytes }；必要時補上陣列長度。
+  // off 是第幾格；copy 表示這一項是整個 struct 的值，要複製 copy 格
   C.arrayInit = function (ty, init, line) {
     const leaf = scalarOf(ty);
     const isCharArr = (t) => t.k === 'arr' && t.of.k === 'int' && t.of.size === 1;
@@ -119,34 +173,45 @@
     }
     if (init.k !== 'init') this.err(line, `陣列的初始值要用大括號，例如 ${typeName(leaf)} a[3] = {1, 2, 3};`);
     const items = [];
-    const cellsOf = (t) => (t.k === 'arr' ? t.len * cellsOf(t.of) : 1);
-    const fill = (t, list, base) => {           // list：大括號裡的項目；回傳用掉幾個
-      const sub = t.of, step = sub.k === 'arr' ? cellsOf(sub) : 1;
+    const isAgg = (t) => t.k === 'arr' || t.k === 'struct';
+    // t 是陣列或 struct，list 是大括號裡的項目，回傳用掉幾個（內層沒寫大括號時，會從外層的項目依序拿）
+    const fill = (t, list, base) => {
+      const n = t.k === 'arr' ? t.len : t.flds.length;
       let idx = 0, e = 0;
-      for (; idx < list.length && (t.len == null || e < t.len); e++) {
+      for (; idx < list.length && (n == null || e < n); e++) {
+        const sub = t.k === 'arr' ? t.of : t.flds[e].ty;
+        const off = base + (t.k === 'arr' ? e * CI.cellsOf(sub) : t.flds[e].co);
+        const what = t.k === 'struct' ? `欄位 ${t.flds[e].name} 的初始值` : '初始值';
         const it = list[idx];
-        if (sub.k === 'arr') {
+        if (isAgg(sub)) {
           const str = it.k === 'str' ? it : it.k === 'init' && it.items.length === 1 && it.items[0].k === 'str' ? it.items[0] : null;
-          if (str && isCharArr(sub)) {                // 二維 char 陣列：每一列放一個字串
-            if (str.bytes.length > sub.len) this.warn(line, `字串太長，放不進 ${sub.len} 格`);
-            str.bytes.slice(0, sub.len).forEach((b, j) => {
-              items.push({ off: base + e * step + j, e: { k: 'num', v: (b << 24) >> 24, ty: T.char, line } });
+          if (str && isCharArr(sub)) {                // char 陣列（二維 char 陣列的一列，或 struct 的字串欄位）放一個字串
+            if (str.bytes.length > sub.len) this.warn(line, `字串「${String.fromCharCode(...str.bytes)}」太長，放不進 ${sub.len} 格`);
+            str.bytes.concat([0]).slice(0, sub.len).forEach((b, j) => {
+              items.push({ off: off + j, e: { k: 'num', v: (b << 24) >> 24, ty: T.char, line } });
             });
             idx++;
-          } else if (it.k === 'init') { fill(sub, it.items, base + e * step); idx++; }
-          else idx += fill(sub, list.slice(idx), base + e * step);
+          } else if (it.k === 'init') { fill(sub, it.items, off); idx++; }
+          else if (sub.k === 'struct' && it.k !== 'str') {
+            const ex = it.k === 'checked' ? it.e : this.rv(it);
+            if (ex.ty.k === 'struct') { items.push({ off, e: this.assignConv(ex, sub, what), copy: sub.cells }); idx++; }
+            else { const rest = list.slice(idx); rest[0] = { k: 'checked', e: ex }; idx += fill(sub, rest, off); }
+          } else idx += fill(sub, list.slice(idx), off);
         } else {
           let x = it;
           if (x.k === 'init') { if (x.items.length !== 1) this.err(line, '一個格子只能給一個初始值'); x = x.items[0]; }
-          items.push({ off: base + e, e: this.assignConv(this.rv(x), sub, '初始值') });
+          items.push({ off, e: this.assignConv(x.k === 'checked' ? x.e : this.rv(x), sub, what) });
           idx++;
         }
       }
-      if (t.len == null) { t.len = e; t.size = e * (sub.size || 0); }
+      if (t.k === 'arr' && t.len == null) { t.len = e; t.size = e * (t.of.size || 0); }
       return idx;
     };
     const used = fill(ty, init.items, 0);
-    if (used < init.items.length) this.warn(line, `初始值太多了：陣列 ${typeName(ty)} 放不下 ${init.items.length} 個值，多的會被丟掉`);
+    if (used < init.items.length) {
+      this.warn(line, ty.k === 'struct' ? `初始值太多了：${typeName(ty)} 只有 ${ty.flds.length} 個欄位，多的會被丟掉` :
+        `初始值太多了：陣列 ${typeName(ty)} 放不下 ${init.items.length} 個值，多的會被丟掉`);
+    }
     if (ty.len === 0) this.err(line, '陣列的大小必須大於 0');
     let t = ty;
     while (t.k === 'arr') { t.size = t.len * (t.of.k === 'arr' ? t.of.size : t.of.size); t = t.of; }
@@ -165,7 +230,8 @@
     const out = { sym, ty, vla, init: null, line: d.line };
     if (d.init) {
       if (vla.length) this.err(d.line, '大小是變數的陣列（VLA）不能在宣告時給初始值，請在宣告之後用迴圈一格一格設定');
-      if (ty.k === 'arr') out.init = this.arrayInit(ty, d.init, d.line);
+      if (ty.k === 'arr' || (ty.k === 'struct' && d.init.k === 'init')) out.init = this.arrayInit(ty, d.init, d.line);
+      else if (ty.k === 'struct') out.init = { k: 'expr', e: this.assignConv(this.rv(d.init), ty, `${d.name} 的初始值`) };
       else {
         let x = d.init;
         if (x.k === 'init') { if (x.items.length !== 1) this.err(d.line, `${d.name} 不是陣列，不能用大括號給好幾個值`); x = x.items[0]; }
