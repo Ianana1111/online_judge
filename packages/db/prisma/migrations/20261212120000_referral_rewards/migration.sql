@@ -1,6 +1,7 @@
--- Invite rewards (邀請好友送 Pro). An inviter earns 30 days of Pro once an invited account verifies
--- its email and gets its first AC. Unlike the ended new-member gift (20261112130000), nothing here
--- grants Pro to the new account and nothing runs on INSERT: the API grants rewards.
+-- Invite rewards (邀請好友送 Pro). Once an invited account verifies its email and gets its first
+-- AC, both the friend and the inviter receive 30 days of Pro (the inviter at most 3 times).
+-- Unlike the ended new-member gift (20261112130000), nothing runs on INSERT: signing up alone
+-- grants nothing, and the API grants both rewards together.
 
 -- CreateEnum
 CREATE TYPE "ReferralStatus" AS ENUM ('PENDING', 'REWARDED', 'NOT_ELIGIBLE', 'REVOKED');
@@ -19,12 +20,17 @@ CREATE TABLE "referrals" (
     "ineligibleReason" TEXT,
     "qualifiedAt" TIMESTAMP(3),
     "rewardedAt" TIMESTAMP(3),
-    "rewardDays" INTEGER,
     "rewardedEmailHash" TEXT,
-    "rewardAppliedAt" TIMESTAMP(3),
-    "rewardStartsAt" TIMESTAMP(3),
-    "rewardEndsAt" TIMESTAMP(3),
-    "announcedAt" TIMESTAMP(3),
+    "inviterRewardDays" INTEGER,
+    "inviterRewardAppliedAt" TIMESTAMP(3),
+    "inviterRewardStartsAt" TIMESTAMP(3),
+    "inviterRewardEndsAt" TIMESTAMP(3),
+    "inviterAnnouncedAt" TIMESTAMP(3),
+    "inviteeRewardDays" INTEGER,
+    "inviteeRewardAppliedAt" TIMESTAMP(3),
+    "inviteeRewardStartsAt" TIMESTAMP(3),
+    "inviteeRewardEndsAt" TIMESTAMP(3),
+    "inviteeAnnouncedAt" TIMESTAMP(3),
     "revokedAt" TIMESTAMP(3),
     "revokedById" TEXT,
     "revokeReason" TEXT,
@@ -50,6 +56,12 @@ CREATE INDEX "referrals_status_qualifiedAt_idx" ON "referrals"("status", "qualif
 CREATE INDEX "referrals_inviteeEmailHash_idx" ON "referrals"("inviteeEmailHash");
 
 -- CreateIndex
+CREATE INDEX "referrals_status_inviterRewardAppliedAt_idx" ON "referrals"("status", "inviterRewardAppliedAt");
+
+-- CreateIndex
+CREATE INDEX "referrals_status_inviteeRewardAppliedAt_idx" ON "referrals"("status", "inviteeRewardAppliedAt");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "users_referralCode_key" ON "users"("referralCode");
 
 -- AddForeignKey
@@ -58,12 +70,17 @@ ALTER TABLE "referrals" ADD CONSTRAINT "referrals_inviterId_fkey" FOREIGN KEY ("
 -- AddForeignKey
 ALTER TABLE "referrals" ADD CONSTRAINT "referrals_inviteeId_fkey" FOREIGN KEY ("inviteeId") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
--- An account cannot invite itself, and a granted reward always records its duration and the
--- mailbox it was paid for.
+-- An account cannot invite itself. A granted pair always records the friend's days and the
+-- mailbox it was paid for; the inviter's days may be absent (lifetime cap reached) but are never
+-- zero or negative, and nothing is granted before the friend qualified.
 ALTER TABLE "referrals" ADD CONSTRAINT "referrals_not_self_check"
   CHECK ("inviterId" IS NULL OR "inviteeId" IS NULL OR "inviterId" <> "inviteeId");
 ALTER TABLE "referrals" ADD CONSTRAINT "referrals_reward_check"
-  CHECK ("rewardedAt" IS NULL OR ("rewardDays" > 0 AND "rewardedEmailHash" IS NOT NULL));
+  CHECK ("rewardedAt" IS NULL OR (COALESCE("inviteeRewardDays", 0) > 0 AND "rewardedEmailHash" IS NOT NULL AND "qualifiedAt" IS NOT NULL));
+ALTER TABLE "referrals" ADD CONSTRAINT "referrals_inviter_days_check"
+  CHECK ("inviterRewardDays" IS NULL OR ("inviterRewardDays" > 0 AND "rewardedAt" IS NOT NULL));
+ALTER TABLE "referrals" ADD CONSTRAINT "referrals_invitee_days_check"
+  CHECK ("inviteeRewardDays" IS NULL OR "rewardedAt" IS NOT NULL);
 
 -- The mailbox an address delivers to: lower case, no "+tag", and for Gmail no dots, with
 -- googlemail.com folded into gmail.com. Mirrors canonicalEmail() in packages/shared/src/referral.ts.

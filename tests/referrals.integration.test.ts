@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "../packages/db/src/index";
-import { canonicalEmail, REFERRAL_LIFETIME_CAP, REFERRAL_MONTHLY_CAP, REFERRAL_REWARD_DAYS } from "../packages/shared/src/referral";
+import { canonicalEmail, REFERRAL_LIFETIME_CAP, REFERRAL_REWARD_DAYS } from "../packages/shared/src/referral";
 import { AuthService } from "../apps/api/src/auth/auth.service";
 import { AccountSecurityService } from "../apps/api/src/auth/account-security.service";
 import { BillingService, isProActive } from "../apps/api/src/billing/billing.service";
@@ -12,12 +12,12 @@ import {
   attributeReferral,
   ensureReferralCode,
   evaluateInvitee,
-  processInviter,
+  grantReferral,
   referralAnnouncement,
   referralOverview,
   revokeReferralReward,
   sweepReferrals,
-  taipeiMonthStart,
+  refreshReferrals,
 } from "../apps/api/src/referrals/referral-engine";
 
 vi.mock("../apps/api/src/billing/ecpay.util", async (importOriginal) => ({
@@ -87,7 +87,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
     }
   });
 
-  it("attributes a password signup once, gives the new account nothing, and ignores bad codes", async () => {
+  it("attributes a password signup once, grants nothing at signup, and ignores bad codes", async () => {
     const a = await inviter("pw");
     const invitee = await register("pw", a.code.toLowerCase());
     const referral = await referralOf(invitee);
@@ -136,7 +136,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
     expect(await referralOf(twin)).toMatchObject({ status: "NOT_ELIGIBLE", ineligibleReason: "DUPLICATE_IDENTITY" });
   });
 
-  it("rewards only after both email verification and a first AC, through the real hooks", async () => {
+
+  it("rewards both sides only after email verification and a first AC, through the real hooks", async () => {
     const a = await inviter("hooks");
     const invitee = await register("hooks", a.code);
     const redis = createRedisConnection();
@@ -148,7 +149,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
       // AC alone is not enough: the email is still unverified.
       expect((await referralOf(invitee)).status).toBe("PENDING");
       expect((await user(a.id)).plan).toBe("FREE");
+      expect((await user(invitee)).plan).toBe("FREE");
       expect((await referralOverview(a.id)).invitees[0].stage).toBe("VERIFY_EMAIL");
+      expect((await referralOverview(invitee)).welcome).toMatchObject({ inviterHandle: a.handle, stage: "VERIFY_EMAIL" });
 
       const token = randomUUID().replace(/-/g, "") + "abcdefghijk";
       const created = await user(invitee);
@@ -158,73 +161,89 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
     } finally { await redis.quit(); }
 
     const referral = await referralOf(invitee);
-    expect(referral.status).toBe("REWARDED");
-    expect(referral.rewardDays).toBe(REFERRAL_REWARD_DAYS);
-    const inviterNow = await user(a.id);
-    expect(inviterNow.plan).toBe("PRO");
-    expectNear(inviterNow.planExpiresAt, Date.now() + REFERRAL_REWARD_DAYS * DAY);
-    expect(isProActive(inviterNow)).toBe(true);
-    const status = await billing.status(a.id);
-    expect(status.plan).toBe("PRO"); expect(status.submits.limit).toBeNull(); expect(status.subscription).toBeNull();
-    expect(await prisma.payment.count({ where: { userId: a.id } })).toBe(0);
+    expect(referral).toMatchObject({ status: "REWARDED", inviterRewardDays: REFERRAL_REWARD_DAYS, inviteeRewardDays: REFERRAL_REWARD_DAYS });
+    for (const id of [a.id, invitee]) {
+      const now = await user(id);
+      expect(now.plan).toBe("PRO");
+      expectNear(now.planExpiresAt, Date.now() + REFERRAL_REWARD_DAYS * DAY);
+      expect(isProActive(now)).toBe(true);
+      const status = await billing.status(id);
+      expect(status.plan).toBe("PRO"); expect(status.submits.limit).toBeNull(); expect(status.subscription).toBeNull();
+      expect(await prisma.payment.count({ where: { userId: id } })).toBe(0);
+    }
     expect(await prisma.notification.count({ where: { userId: a.id, title: "邀請成功！你獲得了 1 個月 Pro" } })).toBe(1);
-    expect(await referralAnnouncement(a.id)).toMatchObject({ count: 1, days: REFERRAL_REWARD_DAYS, banked: false });
-    // The invitee still has nothing.
-    expect((await user(invitee)).plan).toBe("FREE");
+    expect(await prisma.notification.count({ where: { userId: invitee, title: "歡迎禮：你獲得了 1 個月 Pro" } })).toBe(1);
+    expect(await referralAnnouncement(a.id)).toMatchObject({ inviter: { count: 1, days: REFERRAL_REWARD_DAYS, banked: false }, invitee: null });
+    expect(await referralAnnouncement(invitee)).toMatchObject({ invitee: { days: REFERRAL_REWARD_DAYS, banked: false, inviterHandle: a.handle }, inviter: null });
+    expect((await referralOverview(invitee)).welcome).toMatchObject({ stage: "REWARDED", rewardDays: REFERRAL_REWARD_DAYS });
   });
 
   it("never pays an invite twice under concurrent retries", async () => {
     const a = await inviter("race");
     const invitee = await register("race", a.code);
     await qualify(invitee);
+    const { id } = await referralOf(invitee);
     await Promise.all([
-      ...Array.from({ length: 8 }, () => evaluateInvitee(invitee)),
-      ...Array.from({ length: 4 }, () => processInviter(a.id)),
-      sweepReferrals(),
+      ...Array.from({ length: 6 }, () => evaluateInvitee(invitee)),
+      ...Array.from({ length: 4 }, () => grantReferral(id)),
+      refreshReferrals(a.id), refreshReferrals(invitee), sweepReferrals(),
     ]);
     expect(await prisma.referral.count({ where: { inviterId: a.id, status: "REWARDED" } })).toBe(1);
     expectNear((await user(a.id)).planExpiresAt, Date.now() + REFERRAL_REWARD_DAYS * DAY);
+    expectNear((await user(invitee)).planExpiresAt, Date.now() + REFERRAL_REWARD_DAYS * DAY);
     expect(await prisma.notification.count({ where: { userId: a.id, type: "referral" } })).toBe(1);
+    expect(await prisma.notification.count({ where: { userId: invitee, title: { startsWith: "歡迎禮" } } })).toBe(1);
   });
 
-  it("stacks rewards, queues past the monthly cap and pays the queue the next month", async () => {
-    const a = await inviter("stack");
-    const invitees: string[] = [];
-    for (let i = 0; i < REFERRAL_MONTHLY_CAP + 1; i++) invitees.push(await register(`stack${i}`, a.code));
-    for (const id of invitees) { await qualify(id); await evaluateInvitee(id); }
-    expect(await prisma.referral.count({ where: { inviterId: a.id, status: "REWARDED" } })).toBe(REFERRAL_MONTHLY_CAP);
-    expectNear((await user(a.id)).planExpiresAt, Date.now() + REFERRAL_MONTHLY_CAP * REFERRAL_REWARD_DAYS * DAY);
-    const overview = await referralOverview(a.id);
-    expect(overview.counts).toMatchObject({ registered: REFERRAL_MONTHLY_CAP + 1, rewarded: REFERRAL_MONTHLY_CAP, queued: 1 });
-    expect(overview.invitees.filter((i) => i.stage === "QUEUED")).toHaveLength(1);
-    expect(overview.invitees.every((i) => i.name.includes("•••"))).toBe(true);
-
-    const nextMonth = new Date(+taipeiMonthStart() + 40 * DAY);
-    expect(await processInviter(a.id, nextMonth)).toBe(1);
-    expectNear((await user(a.id)).planExpiresAt, Date.now() + (REFERRAL_MONTHLY_CAP + 1) * REFERRAL_REWARD_DAYS * DAY);
-  });
-
-  it("stops at the lifetime cap", async () => {
+  it("caps the inviter at three months even when friends complete at the same moment, but every friend still gets Pro", async () => {
     const a = await inviter("cap");
+    const invitees: string[] = [];
+    for (let i = 0; i < REFERRAL_LIFETIME_CAP + 2; i++) invitees.push(await register(`cap${i}`, a.code));
+    for (const id of invitees) await qualify(id);
+    await Promise.all(invitees.map((id) => evaluateInvitee(id)));
+
+    expect(await prisma.referral.count({ where: { inviterId: a.id, status: "REWARDED" } })).toBe(REFERRAL_LIFETIME_CAP + 2);
+    expect(await prisma.referral.count({ where: { inviterId: a.id, inviterRewardDays: { not: null } } })).toBe(REFERRAL_LIFETIME_CAP);
+    expectNear((await user(a.id)).planExpiresAt, Date.now() + REFERRAL_LIFETIME_CAP * REFERRAL_REWARD_DAYS * DAY);
+    for (const id of invitees) expectNear((await user(id)).planExpiresAt, Date.now() + REFERRAL_REWARD_DAYS * DAY);
+
+    const overview = await referralOverview(a.id);
+    expect(overview.caps).toEqual({ lifetime: REFERRAL_LIFETIME_CAP, lifetimeUsed: REFERRAL_LIFETIME_CAP });
+    expect(overview.counts).toMatchObject({ registered: REFERRAL_LIFETIME_CAP + 2, rewarded: REFERRAL_LIFETIME_CAP, overCap: 2, inProgress: 0 });
+    expect(overview.invitees.filter((i) => i.stage === "CAP_REACHED")).toHaveLength(2);
+    expect(overview.invitees.every((i) => i.name.includes("•••"))).toBe(true);
+    expect(await prisma.notification.count({ where: { userId: a.id, title: "又有一位朋友加入了" } })).toBe(2);
+    expect(await referralAnnouncement(a.id)).toMatchObject({ inviter: { count: REFERRAL_LIFETIME_CAP, days: REFERRAL_LIFETIME_CAP * REFERRAL_REWARD_DAYS } });
+  });
+
+  it("counts a revoked reward toward the cap, so revoking never frees a slot", async () => {
+    const a = await inviter("capfix");
+    const old = new Date(Date.now() - 400 * DAY);
     await prisma.referral.createMany({ data: Array.from({ length: REFERRAL_LIFETIME_CAP }, (_, i) => ({
       inviterId: a.id, inviteeEmailHash: `fixture-${suffix}-${i}`, rewardedEmailHash: `fixture-${suffix}-${i}`, channel: "PASSWORD",
-      status: "REWARDED" as const, rewardDays: REFERRAL_REWARD_DAYS, rewardedAt: new Date(Date.now() - 400 * DAY), rewardAppliedAt: new Date(Date.now() - 400 * DAY), qualifiedAt: new Date(Date.now() - 400 * DAY),
+      status: i === 0 ? "REVOKED" as const : "REWARDED" as const, qualifiedAt: old, rewardedAt: old,
+      inviterRewardDays: REFERRAL_REWARD_DAYS, inviterRewardAppliedAt: old, inviteeRewardDays: REFERRAL_REWARD_DAYS, inviteeRewardAppliedAt: old,
     })) });
-    const invitee = await register("cap", a.code);
-    await qualify(invitee);
-    await evaluateInvitee(invitee);
-    expect(await referralOf(invitee)).toMatchObject({ status: "NOT_ELIGIBLE", ineligibleReason: "LIFETIME_CAP" });
+    const invitee = await register("capfix", a.code);
+    await qualify(invitee); await evaluateInvitee(invitee);
+    expect(await referralOf(invitee)).toMatchObject({ status: "REWARDED", inviterRewardDays: null, inviteeRewardDays: REFERRAL_REWARD_DAYS });
     expect((await user(a.id)).planExpiresAt).toBeNull();
+    expect((await user(invitee)).plan).toBe("PRO");
+    // The database refuses a zero-day reward or a grant without the friend's side.
+    await expect(prisma.referral.update({ where: { inviteeId: invitee }, data: { inviterRewardDays: 0 } })).rejects.toThrow();
+    await expect(prisma.referral.update({ where: { inviteeId: invitee }, data: { inviteeRewardDays: null } })).rejects.toThrow();
   });
 
-  it("banks rewards for a paying Stripe subscriber and adds them after the paid period", async () => {
+  it("banks the inviter's month during a Stripe subscription and adds it after the paid period", async () => {
     const paidUntil = new Date(Date.now() + 10 * DAY);
     const a = await inviter("stripe", { plan: "PRO", planExpiresAt: paidUntil });
     const subscription = await prisma.subscription.create({ data: { userId: a.id, period: "MONTHLY", amountNtd: 200, merchantTradeNo: `RS${suffix}`.slice(0, 20), provider: "STRIPE", status: "ACTIVE" } });
     const invitee = await register("stripe", a.code);
     await qualify(invitee); await evaluateInvitee(invitee);
     const banked = await referralOf(invitee);
-    expect(banked.status).toBe("REWARDED"); expect(banked.rewardAppliedAt).toBeNull();
+    expect(banked.status).toBe("REWARDED"); expect(banked.inviterRewardAppliedAt).toBeNull();
+    // The friend has no subscription, so their month applies at once.
+    expect(banked.inviteeRewardAppliedAt).not.toBeNull();
     expect((await user(a.id)).planExpiresAt).toEqual(paidUntil);
     expect((await billing.status(a.id)).referralBankedDays).toBe(REFERRAL_REWARD_DAYS);
     expect((await referralOverview(a.id)).invitees[0].stage).toBe("BANKED");
@@ -234,11 +253,31 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
     const status = await billing.status(a.id);
     expect(status.referralBankedDays).toBe(0);
     expect(new Date(status.planExpiresAt!)).toEqual(new Date(+paidUntil + REFERRAL_REWARD_DAYS * DAY));
-    const applied = await referralOf(invitee);
-    expect(applied.rewardStartsAt).toEqual(paidUntil);
+    expect((await referralOf(invitee)).inviterRewardStartsAt).toEqual(paidUntil);
     // Applying again is a no-op.
     await billing.status(a.id);
     expect((await user(a.id)).planExpiresAt).toEqual(new Date(+paidUntil + REFERRAL_REWARD_DAYS * DAY));
+  });
+
+  it("banks the friend's month too when the friend already pays, while the inviter gets theirs at once", async () => {
+    const a = await inviter("paidfriend");
+    const invitee = await register("paidfriend", a.code);
+    const paidUntil = new Date(Date.now() + 20 * DAY);
+    await prisma.user.update({ where: { id: invitee }, data: { plan: "PRO", planExpiresAt: paidUntil } });
+    const subscription = await prisma.subscription.create({ data: { userId: invitee, period: "MONTHLY", amountNtd: 200, merchantTradeNo: `RF${suffix}`.slice(0, 20), provider: "STRIPE", status: "ACTIVE" } });
+    await qualify(invitee); await evaluateInvitee(invitee);
+    const referral = await referralOf(invitee);
+    expect(referral.inviteeRewardAppliedAt).toBeNull();
+    expect(referral.inviterRewardAppliedAt).not.toBeNull();
+    expect((await user(invitee)).planExpiresAt).toEqual(paidUntil);
+    expect((await referralOverview(invitee)).welcome).toMatchObject({ stage: "BANKED" });
+    expect(await referralAnnouncement(invitee)).toMatchObject({ invitee: { banked: true } });
+    expect((await billing.status(invitee)).referralBankedDays).toBe(REFERRAL_REWARD_DAYS);
+
+    await prisma.subscription.update({ where: { id: subscription.id }, data: { status: "CANCELLED", cancelledAt: new Date() } });
+    await sweepReferrals();
+    expect((await user(invitee)).planExpiresAt).toEqual(new Date(+paidUntil + REFERRAL_REWARD_DAYS * DAY));
+    expect((await referralOf(invitee)).inviteeRewardStartsAt).toEqual(paidUntil);
   });
 
   it("applies banked months right after an ECPay subscriber cancels, without touching the gateway twice", async () => {
@@ -270,14 +309,16 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
     expect(+(await user(a.id)).planExpiresAt! - +rewardEnd).toBeGreaterThanOrEqual(28 * DAY);
   });
 
-  it("returns to Free when the invite Pro expires", async () => {
+  it("returns both sides to Free when the invite Pro expires", async () => {
     const a = await inviter("expiry");
     const invitee = await register("expiry", a.code);
     await qualify(invitee); await evaluateInvitee(invitee);
-    await prisma.user.update({ where: { id: a.id }, data: { planExpiresAt: new Date(Date.now() - 1000) } });
-    const status = await billing.status(a.id);
-    expect(status.plan).toBe("FREE"); expect(status.planExpiresAt).toBeNull(); expect(status.submits.limit).not.toBeNull();
-    expect((await referralOverview(a.id)).plan).toBe("FREE");
+    for (const id of [a.id, invitee]) {
+      await prisma.user.update({ where: { id }, data: { planExpiresAt: new Date(Date.now() - 1000) } });
+      const status = await billing.status(id);
+      expect(status.plan).toBe("FREE"); expect(status.planExpiresAt).toBeNull(); expect(status.submits.limit).not.toBeNull();
+      expect((await referralOverview(id)).plan).toBe("FREE");
+    }
   });
 
   it("never rewards the same mailbox twice, even after the invitee account is deleted", async () => {
@@ -290,9 +331,12 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
     const b = await inviter("mailbox_b");
     const again = await register("mb2", b.code, `mailbox${suffix}+again@gmail.com`);
     expect(await referralOf(again)).toMatchObject({ status: "NOT_ELIGIBLE", ineligibleReason: "DUPLICATE_IDENTITY" });
+    await qualify(again); await evaluateInvitee(again);
+    expect((await user(again)).plan).toBe("FREE");
+    expect((await user(b.id)).plan).toBe("FREE");
   });
 
-  it("lets an admin revoke an abusive reward, taking back only the unused days", async () => {
+  it("lets an admin revoke an abusive invite on both sides, taking back only the unused days", async () => {
     const a = await inviter("revoke");
     const admin = await account("revoke_admin", { role: "ADMIN" });
     const invitee = await register("revoke", a.code);
@@ -300,10 +344,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
     const referral = await referralOf(invitee);
     const result = await revokeReferralReward(referral.id, admin.id, "Farming: same device as inviter");
     expect(result.ok).toBe(true);
-    const after = await user(a.id);
-    expect(isProActive(after)).toBe(false);
+    expect(isProActive(await user(a.id))).toBe(false);
+    expect(isProActive(await user(invitee))).toBe(false);
     expect(await referralOf(invitee)).toMatchObject({ status: "REVOKED", revokedById: admin.id, rewardedEmailHash: referral.inviteeEmailHash });
     expect((await revokeReferralReward(referral.id, admin.id, "again")).ok).toBe(false);
-    expect(await prisma.notification.count({ where: { userId: a.id, title: "一筆邀請獎勵已撤銷" } })).toBe(1);
+    for (const id of [a.id, invitee]) expect(await prisma.notification.count({ where: { userId: id, title: "一筆邀請獎勵已撤銷" } })).toBe(1);
+    expect((await referralOverview(invitee)).welcome).toMatchObject({ stage: "REVOKED" });
   });
 });

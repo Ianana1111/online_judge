@@ -30,7 +30,7 @@ import {
 import { StripeBillingService } from "./stripe-billing.service";
 import { checkoutProvider } from "./stripe.config";
 import { currentBillingCatalog } from "./pricing.config";
-import { applyBankedReferralRewards } from "../referrals/referral-engine";
+import { applyBankedReferralRewards, bankedReferralDays } from "../referrals/referral-engine";
 
 // ECPay has no "forever" recurring option — ExecTimes must be finite. These are the max values
 // ECPay allows for each PeriodType (999 for day/month, 99 for year), which is functionally
@@ -238,7 +238,7 @@ export class BillingService {
     });
     const subscription = await prisma.subscription.findFirst({ where: { userId, status: "ACTIVE" } });
     const signupGift = await prisma.signupProGrant.findFirst({ where: { userId, expiresAt: { gt: new Date() } }, orderBy: { grantedAt: "desc" } });
-    const bankedReferrals = await prisma.referral.aggregate({ where: { inviterId: userId, status: "REWARDED", rewardAppliedAt: null }, _sum: { rewardDays: true } });
+    const referralBankedDays = await bankedReferralDays(userId);
     const firstCharge = subscription ? await prisma.payment.findUnique({ where: { merchantTradeNo: subscription.merchantTradeNo } }) : null;
     const refundablePayment = await this.findRefundableFirstPayment(userId);
     const refundRequest = await prisma.refundRequest.findUnique({ where: { userId } });
@@ -263,7 +263,7 @@ export class BillingService {
       planCancelRequested: pro && user.planCancelRequested,
       signupGift: pro && signupGift ? { grantedAt: signupGift.grantedAt, expiresAt: signupGift.expiresAt } : null,
       /** Invite-reward days waiting for the current paid subscription to end. */
-      referralBankedDays: bankedReferrals._sum.rewardDays ?? 0,
+      referralBankedDays,
       refundEligibleUntil: !refundRequest ? refundablePayment?.refundDeadlineAt ?? null : null,
       refundRequest: shownRefundRequest ? { id: shownRefundRequest.id, status: shownRefundRequest.status, requestedAt: shownRefundRequest.requestedAt, completedAt: shownRefundRequest.completedAt } : null,
       subscription: subscription ? { provider: subscription.provider, period: subscription.period, amountNtd: subscription.amountNtd,

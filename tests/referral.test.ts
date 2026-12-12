@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalEmail, maskHandle, normalizeReferralCode, registerSchema, REFERRAL_CODE_PATTERN } from "../packages/shared/src/index";
-import { taipeiMonthStart } from "../apps/api/src/referrals/referral-engine";
+import { canonicalEmail, maskHandle, normalizeReferralCode, registerSchema, REFERRAL_CODE_PATTERN, REFERRAL_LIFETIME_CAP, REFERRAL_REWARD_DAYS } from "../packages/shared/src/index";
 
 describe("invite helpers", () => {
   it("folds the usual ways of re-using one mailbox", () => {
@@ -33,9 +32,8 @@ describe("invite helpers", () => {
     expect(maskHandle("alice_wang")).not.toContain("ice");
   });
 
-  it("counts monthly caps by the Taipei calendar month", () => {
-    // 2027-01-31 17:00 UTC is already February 1st in Taipei.
-    expect(taipeiMonthStart(new Date("2027-01-31T17:00:00Z")).toISOString()).toBe("2027-01-31T16:00:00.000Z");
-    expect(taipeiMonthStart(new Date("2027-01-31T15:59:59Z")).toISOString()).toBe("2026-12-31T16:00:00.000Z");
+  it("pays one month per side and caps the inviter at three", () => {
+    expect(REFERRAL_REWARD_DAYS).toBe(30);
+    expect(REFERRAL_LIFETIME_CAP).toBe(3);
   });
 });

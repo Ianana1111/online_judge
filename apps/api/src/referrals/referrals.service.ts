@@ -11,7 +11,7 @@ import {
 } from "./referral-engine";
 
 // Rewards are granted the moment an invite completes (AC / verification hooks); the sweep only
-// catches monthly slots reopening, missed hooks and subscriptions that ended, so every few minutes
+// catches missed hooks, interrupted grants and subscriptions that ended, so every few minutes
 // is plenty.
 const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 
@@ -54,6 +54,6 @@ export class ReferralsService implements OnModuleInit, OnModuleDestroy {
     const result = await revokeReferralReward(id, adminId, reason);
     if (!result.ok && result.error === "NOT_FOUND") throw new NotFoundException("Referral not found");
     if (!result.ok) throw new BadRequestException("Only a granted reward can be revoked");
-    return { ok: true, planExpiresAt: result.planExpiresAt };
+    return { ok: true, inviterPlanExpiresAt: result.inviterPlanExpiresAt, inviteePlanExpiresAt: result.inviteePlanExpiresAt };
   }
 }

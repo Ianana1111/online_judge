@@ -366,33 +366,48 @@ model Referral {
   /// PASSWORD or GOOGLE: which signup path created the invitee.
   channel           String
   status            ReferralStatus @default(PENDING)
-  /// Why a referral can never pay out: SELF_REFERRAL, DUPLICATE_IDENTITY, LIFETIME_CAP,
-  /// ACCOUNT_DELETED, INVITER_UNAVAILABLE.
+  /// Why a referral pays out to nobody: SELF_REFERRAL, DUPLICATE_IDENTITY, ACCOUNT_DELETED.
   ineligibleReason  String?
-  /// When the invitee first met every condition (verified email + first AC). Qualified rows that
-  /// are still PENDING are waiting for a monthly reward slot.
+  /// When the invitee first met every condition (verified email + first AC). A qualified row
+  /// that is still PENDING is being granted right now (or will be by the next sweep).
   qualifiedAt       DateTime?
+  /// When the pair of rewards was granted. Both sides are granted in the same transaction.
   rewardedAt        DateTime?
-  rewardDays        Int?
   /// Set only when rewarded and kept after a revoke: one mailbox can earn one reward, ever.
   rewardedEmailHash String?        @unique
+
+  /// The inviter's side. Days are null when the inviter had already reached the lifetime cap
+  /// (or no longer exists); the friend is rewarded regardless.
+  inviterRewardDays      Int?
   /// Null while the reward is banked (the inviter had an active paid subscription). Set when the
   /// days were actually added to planExpiresAt.
-  rewardAppliedAt   DateTime?
+  inviterRewardAppliedAt DateTime?
   /// The Pro interval this reward added, so a revoke takes back only what is still unused.
-  rewardStartsAt    DateTime?
-  rewardEndsAt      DateTime?
+  inviterRewardStartsAt  DateTime?
+  inviterRewardEndsAt    DateTime?
   /// When the inviter was shown the "you earned Pro" toast.
-  announcedAt       DateTime?
-  revokedAt         DateTime?
-  revokedById       String?
-  revokeReason      String?
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
+  inviterAnnouncedAt     DateTime?
+
+  /// The invitee's own welcome month, with the same banking and revoke bookkeeping.
+  inviteeRewardDays      Int?
+  inviteeRewardAppliedAt DateTime?
+  inviteeRewardStartsAt  DateTime?
+  inviteeRewardEndsAt    DateTime?
+  inviteeAnnouncedAt     DateTime?
+
+  /// A revoke always covers both sides: the pair was granted as one event and abuse almost always
+  /// means one person behind both accounts.
+  revokedAt    DateTime?
+  revokedById  String?
+  revokeReason String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   @@index([inviterId, status])
   @@index([status, qualifiedAt])
   @@index([inviteeEmailHash])
+  @@index([status, inviterRewardAppliedAt])
+  @@index([status, inviteeRewardAppliedAt])
   @@map("referrals")
 }
 

@@ -10,12 +10,12 @@ import {
   REFERRAL_CODE_ALPHABET,
   REFERRAL_CODE_LENGTH,
   REFERRAL_LIFETIME_CAP,
-  REFERRAL_MONTHLY_CAP,
   REFERRAL_REWARD_DAYS,
   type ReferralAnnouncement,
   type ReferralInviteeView,
   type ReferralOverview,
   type ReferralStage,
+  type ReferralWelcome,
 } from "@oj/shared";
 
 /**
@@ -24,17 +24,18 @@ import {
  * Rules, all enforced here:
  * - Attribution happens once, inside the signup request, for a brand-new account only. The
  *   referral row's unique inviteeId means it can never be re-pointed later.
- * - An invite counts only after the invitee verifies their email AND gets a first AC. Signing up
- *   alone earns nothing: free Pro for merely creating accounts is exactly what ended the earlier
- *   new-member gift.
- * - The new account itself receives no Pro.
+ * - An invite completes only after the invitee verifies their email AND gets a first AC. Signing
+ *   up alone earns nothing: free Pro for merely creating accounts is exactly what ended the
+ *   earlier new-member gift.
+ * - At that moment BOTH sides get REFERRAL_REWARD_DAYS of Pro, in one transaction: the friend
+ *   (their welcome month) and the inviter.
+ * - The inviter earns at most REFERRAL_LIFETIME_CAP rewards, ever. Friends who complete after that
+ *   still get their own month; the friend's reward never counts toward the cap.
  * - Same mailbox (Gmail dots/+tags normalised) as the inviter or as any other existing account,
- *   or a mailbox that was already referred before, never pays out.
- * - At most REFERRAL_MONTHLY_CAP rewards per Taipei calendar month (extra qualified invites queue
- *   for later months) and REFERRAL_LIFETIME_CAP rewards per account.
+ *   or a mailbox that was already referred before, pays out to nobody.
  * - Rewards use the same entitlement as every other Pro source (plan + planExpiresAt), extended
- *   from the later of now and the current expiry. While the inviter pays for a subscription (or
- *   has a Stripe checkout open), the reward is banked instead and added after the paid period,
+ *   from the later of now and the current expiry. While a recipient pays for a subscription (or
+ *   has a Stripe checkout open), their reward is banked instead and added after the paid period,
  *   so provider billing is never touched.
  *
  * Plain functions over the shared Prisma client rather than an injectable service, so billing,
@@ -45,21 +46,18 @@ const logger = new Logger("Referrals");
 
 export type ReferralChannel = "PASSWORD" | "GOOGLE";
 type Tx = Prisma.TransactionClient;
+type Side = "inviter" | "invitee";
 
 export function emailDigest(email: string): string {
   return createHash("sha256").update(canonicalEmail(email)).digest("hex");
 }
 
 /** Serialises with checkout, webhooks and refunds for the same user (stripe-billing/billing use
- * the same key), so "does this user have a paid subscription" cannot change mid-grant. */
-async function lockBilling(tx: Tx, userId: string) {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('billing_order'), hashtext(${userId}))`;
-}
-
-/** Midnight on the 1st of the current month in Asia/Taipei (fixed UTC+8, no DST). */
-export function taipeiMonthStart(now: Date = new Date()): Date {
-  const taipei = new Date(+now + 8 * 3600_000);
-  return new Date(Date.UTC(taipei.getUTCFullYear(), taipei.getUTCMonth(), 1) - 8 * 3600_000);
+ * the same key), so "does this user have a paid subscription" cannot change mid-grant. Several
+ * users are always locked in id order, so two grants touching the same pair cannot deadlock. */
+async function lockBilling(tx: Tx, ...userIds: (string | null | undefined)[]) {
+  const ids = [...new Set(userIds.filter((id): id is string => !!id))].sort();
+  for (const id of ids) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('billing_order'), hashtext(${id}))`;
 }
 
 function formatTaipeiDate(date: Date): string {
@@ -121,10 +119,10 @@ export async function attributeReferral(input: { inviteeId: string; inviteeEmail
     if (!reason) {
       await prisma.notification.create({ data: {
         userId: input.inviteeId, type: "referral",
-        title: `你是由 ${inviter.handle} 邀請加入的`,
+        title: `${inviter.handle} 邀請你加入，你們都能獲得 1 個月 Pro`,
         body: input.channel === "GOOGLE"
-          ? `完成第一題 AC 後，${inviter.handle} 就會獲得 1 個月 Pro。挑一題簡單的題目開始吧！`
-          : `驗證帳號信箱並完成第一題 AC 後，${inviter.handle} 就會獲得 1 個月 Pro。可到「設定 → 安全性」寄送驗證信。`,
+          ? `完成第一題 AC 後，你和 ${inviter.handle} 都會獲得 1 個月 Pro。挑一題簡單的題目開始吧！`
+          : `驗證帳號信箱並完成第一題 AC 後，你和 ${inviter.handle} 都會獲得 1 個月 Pro。可到「設定 → 安全性」寄送驗證信。`,
         link: input.channel === "GOOGLE" ? "/problems" : "/settings?section=security",
       } }).catch(() => undefined);
     }
@@ -138,6 +136,12 @@ export async function attributeReferral(input: { inviteeId: string; inviteeEmail
   }
 }
 
+async function solvedAny(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const solved = await prisma.submission.findMany({ where: { userId: { in: ids }, verdict: "AC" }, distinct: ["userId"], select: { userId: true } });
+  return new Set(solved.map((s) => s.userId));
+}
+
 /** Invitees (among `ids`) that currently meet every condition. */
 async function qualifiedInvitees(ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
@@ -145,31 +149,20 @@ async function qualifiedInvitees(ids: string[]): Promise<Set<string>> {
     where: { id: { in: ids }, role: "USER", deletionRequestedAt: null, emailVerifiedAt: { not: null } },
     select: { id: true },
   });
-  if (users.length === 0) return new Set();
-  const solved = await prisma.submission.findMany({
-    where: { userId: { in: users.map((u) => u.id) }, verdict: "AC" },
-    distinct: ["userId"], select: { userId: true },
-  });
-  return new Set(solved.map((s) => s.userId));
-}
-
-async function solvedAny(ids: string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
-  const solved = await prisma.submission.findMany({ where: { userId: { in: ids }, verdict: "AC" }, distinct: ["userId"], select: { userId: true } });
-  return new Set(solved.map((s) => s.userId));
+  return solvedAny(users.map((u) => u.id));
 }
 
 /** Marks qualified any of these PENDING referrals whose invitee now meets the conditions, and
- * returns the inviters that may now be owed a reward. */
-async function markQualified(referrals: Pick<Referral, "id" | "inviteeId" | "inviterId">[]): Promise<Set<string>> {
+ * returns the ids that are now ready to be granted. */
+async function markQualified(referrals: Pick<Referral, "id" | "inviteeId">[]): Promise<string[]> {
   const ok = await qualifiedInvitees(referrals.map((r) => r.inviteeId).filter((id): id is string => !!id));
-  const inviters = new Set<string>();
+  const ready: string[] = [];
   for (const referral of referrals) {
-    if (!referral.inviteeId || !referral.inviterId || !ok.has(referral.inviteeId)) continue;
+    if (!referral.inviteeId || !ok.has(referral.inviteeId)) continue;
     await prisma.referral.updateMany({ where: { id: referral.id, status: "PENDING", qualifiedAt: null }, data: { qualifiedAt: new Date() } });
-    inviters.add(referral.inviterId);
+    ready.push(referral.id);
   }
-  return inviters;
+  return ready;
 }
 
 /**
@@ -177,10 +170,10 @@ async function markQualified(referrals: Pick<Referral, "id" | "inviteeId" | "inv
  * Cheap for the common case (no referral or already done): a single unique lookup.
  */
 export async function evaluateInvitee(inviteeId: string): Promise<void> {
-  const referral = await prisma.referral.findUnique({ where: { inviteeId }, select: { id: true, inviteeId: true, inviterId: true, status: true, qualifiedAt: true } });
-  if (!referral || referral.status !== "PENDING" || !referral.inviterId) return;
-  if (!referral.qualifiedAt && !(await markQualified([referral])).size) return;
-  await processInviter(referral.inviterId);
+  const referral = await prisma.referral.findUnique({ where: { inviteeId }, select: { id: true, inviteeId: true, status: true, qualifiedAt: true } });
+  if (!referral || referral.status !== "PENDING") return;
+  if (!referral.qualifiedAt && (await markQualified([referral])).length === 0) return;
+  await grantReferral(referral.id);
 }
 
 /** Pro is extended from the later of now and the current expiry, like every other Pro source.
@@ -208,144 +201,198 @@ async function hasPaidSubscription(tx: Tx, userId: string, now: Date): Promise<b
   return subscriptions > 0 || openCheckouts > 0;
 }
 
+/** Adds one side's days now and records the interval, so a revoke can take back what is unused. */
+async function applySide(tx: Tx, referralId: string, side: Side, userId: string, days: number, now: Date) {
+  const interval = await extendPro(tx, userId, days);
+  await tx.referral.update({ where: { id: referralId }, data: side === "inviter"
+    ? { inviterRewardAppliedAt: now, inviterRewardStartsAt: interval.startsAt, inviterRewardEndsAt: interval.endsAt }
+    : { inviteeRewardAppliedAt: now, inviteeRewardStartsAt: interval.startsAt, inviteeRewardEndsAt: interval.endsAt } });
+  return interval;
+}
+
+/** Rewards banked for this user on either side (they paid at grant time). Caller holds the lock. */
 async function applyBankedTx(tx: Tx, userId: string, now: Date): Promise<number> {
-  const banked = await tx.referral.findMany({
-    where: { inviterId: userId, status: "REWARDED", rewardAppliedAt: null },
-    orderBy: [{ rewardedAt: "asc" }, { id: "asc" }],
-  });
+  const [asInviter, asInvitee] = await Promise.all([
+    tx.referral.findMany({ where: { inviterId: userId, status: "REWARDED", inviterRewardDays: { not: null }, inviterRewardAppliedAt: null }, orderBy: [{ rewardedAt: "asc" }, { id: "asc" }] }),
+    tx.referral.findMany({ where: { inviteeId: userId, status: "REWARDED", inviteeRewardDays: { not: null }, inviteeRewardAppliedAt: null } }),
+  ]);
+  const banked = [...asInvitee.map((r) => ({ id: r.id, side: "invitee" as const, days: r.inviteeRewardDays! })), ...asInviter.map((r) => ({ id: r.id, side: "inviter" as const, days: r.inviterRewardDays! }))];
   if (banked.length === 0 || await hasPaidSubscription(tx, userId, now)) return 0;
   let last: Date | null = null;
-  for (const reward of banked) {
-    const interval = await extendPro(tx, userId, reward.rewardDays ?? REFERRAL_REWARD_DAYS);
-    await tx.referral.update({ where: { id: reward.id }, data: { rewardAppliedAt: now, rewardStartsAt: interval.startsAt, rewardEndsAt: interval.endsAt } });
-    last = interval.endsAt;
-  }
-  const days = banked.reduce((sum, reward) => sum + (reward.rewardDays ?? REFERRAL_REWARD_DAYS), 0);
+  for (const reward of banked) last = (await applySide(tx, reward.id, reward.side, userId, reward.days, now)).endsAt;
+  const days = banked.reduce((sum, reward) => sum + reward.days, 0);
   await tx.notification.create({ data: {
     userId, type: "referral", title: `存入的 ${days} 天邀請獎勵已開始使用`,
-    body: `你的付費訂閱已結束，先前邀請好友存下的 Pro 已接續生效，可使用至 ${formatTaipeiDate(last!)}（台灣時間）。到期不會自動扣款。`,
+    body: `你的付費訂閱已結束，先前存下的邀請獎勵 Pro 已接續生效，可使用至 ${formatTaipeiDate(last!)}（台灣時間）。到期不會自動扣款。`,
     link: "/invite",
   } });
   logger.log({ event: "referral_banked_applied", userId, rewards: banked.length, days, planExpiresAt: last?.toISOString() });
   return banked.length;
 }
 
+function bankedWhere(userId: string): Prisma.ReferralWhereInput {
+  return { status: "REWARDED", OR: [
+    { inviterId: userId, inviterRewardDays: { not: null }, inviterRewardAppliedAt: null },
+    { inviteeId: userId, inviteeRewardDays: { not: null }, inviteeRewardAppliedAt: null },
+  ] };
+}
+
 /** Applies banked rewards once the user no longer has a paid subscription. Safe to call often:
  * without banked rewards it is one indexed count. */
 export async function applyBankedReferralRewards(userId: string, now = new Date()): Promise<number> {
-  const banked = await prisma.referral.count({ where: { inviterId: userId, status: "REWARDED", rewardAppliedAt: null } });
-  if (banked === 0) return 0;
+  if (await prisma.referral.count({ where: bankedWhere(userId) }) === 0) return 0;
   return prisma.$transaction(async (tx) => {
     await lockBilling(tx, userId);
     return applyBankedTx(tx, userId, now);
   });
 }
 
+/** Banked days still waiting for this user, on both sides. */
+export async function bankedReferralDays(userId: string): Promise<number> {
+  const rows = await prisma.referral.findMany({ where: bankedWhere(userId), select: { inviterId: true, inviteeId: true, inviterRewardDays: true, inviteeRewardDays: true, inviterRewardAppliedAt: true, inviteeRewardAppliedAt: true } });
+  return rows.reduce((sum, r) => sum
+    + (r.inviterId === userId && !r.inviterRewardAppliedAt ? r.inviterRewardDays ?? 0 : 0)
+    + (r.inviteeId === userId && !r.inviteeRewardAppliedAt ? r.inviteeRewardDays ?? 0 : 0), 0);
+}
+
+/** Rewards that count toward the inviter's lifetime cap. A revoked reward still counts, so a
+ * revoke can never be used to free a slot for more farming. */
+function inviterRewardsWhere(inviterId: string): Prisma.ReferralWhereInput {
+  return { inviterId, inviterRewardDays: { not: null }, status: { in: ["REWARDED", "REVOKED"] } };
+}
+
 /**
- * Grants every reward this inviter is owed right now, oldest qualification first, within the
- * monthly and lifetime caps. Serialised per inviter and idempotent: each grant is a conditional
- * PENDING -> REWARDED update, and rewardedEmailHash is unique, so retries, concurrent AC
- * callbacks and several API replicas can never pay one invite twice.
+ * Grants a qualified invite: the friend's welcome month and, within the lifetime cap, the
+ * inviter's month, in one transaction under both users' billing locks. Idempotent: the grant is
+ * a conditional PENDING -> REWARDED update, and rewardedEmailHash is unique, so retries,
+ * concurrent AC callbacks and several API replicas can never pay one invite twice. Returns
+ * whether this call granted it.
  */
-export async function processInviter(inviterId: string, now = new Date()): Promise<number> {
-  const granted = await prisma.$transaction(async (tx) => {
-    await lockBilling(tx, inviterId);
-    const inviter = await tx.user.findUnique({ where: { id: inviterId }, select: { id: true, deletionRequestedAt: true } });
-    if (!inviter || inviter.deletionRequestedAt) return [] as { id: string; banked: boolean; endsAt: Date | null }[];
-    const queue = await tx.referral.findMany({
-      where: { inviterId, status: "PENDING", qualifiedAt: { not: null } },
-      orderBy: [{ qualifiedAt: "asc" }, { id: "asc" }],
-      include: { invitee: { select: { id: true, deletionRequestedAt: true } } },
-    });
-    const results: { id: string; banked: boolean; endsAt: Date | null }[] = [];
-    if (queue.length > 0) {
-      let lifetime = await tx.referral.count({ where: { inviterId, status: "REWARDED" } });
-      let monthly = await tx.referral.count({ where: { inviterId, status: "REWARDED", rewardedAt: { gte: taipeiMonthStart(now) } } });
-      const banked = await hasPaidSubscription(tx, inviterId, now);
-      for (const referral of queue) {
-        if (lifetime >= REFERRAL_LIFETIME_CAP) {
-          await tx.referral.updateMany({ where: { id: referral.id, status: "PENDING" }, data: { status: "NOT_ELIGIBLE", ineligibleReason: "LIFETIME_CAP" } });
-          continue;
-        }
-        if (monthly >= REFERRAL_MONTHLY_CAP) break; // stays queued for next month
-        if (!referral.invitee || referral.invitee.deletionRequestedAt) {
-          await tx.referral.updateMany({ where: { id: referral.id, status: "PENDING" }, data: { status: "NOT_ELIGIBLE", ineligibleReason: "ACCOUNT_DELETED" } });
-          continue;
-        }
-        if (await tx.referral.findUnique({ where: { rewardedEmailHash: referral.inviteeEmailHash }, select: { id: true } })) {
-          await tx.referral.updateMany({ where: { id: referral.id, status: "PENDING" }, data: { status: "NOT_ELIGIBLE", ineligibleReason: "DUPLICATE_IDENTITY" } });
-          continue;
-        }
-        const claimed = await tx.referral.updateMany({
-          where: { id: referral.id, status: "PENDING" },
-          data: { status: "REWARDED", rewardedAt: now, rewardDays: REFERRAL_REWARD_DAYS, rewardedEmailHash: referral.inviteeEmailHash },
-        });
-        if (claimed.count === 0) continue;
-        let endsAt: Date | null = null;
-        if (!banked) {
-          const interval = await extendPro(tx, inviterId, REFERRAL_REWARD_DAYS);
-          endsAt = interval.endsAt;
-          await tx.referral.update({ where: { id: referral.id }, data: { rewardAppliedAt: now, rewardStartsAt: interval.startsAt, rewardEndsAt: interval.endsAt } });
-        }
-        await tx.notification.create({ data: {
-          userId: inviterId, type: "referral",
-          title: banked ? "邀請成功！1 個月 Pro 已存入" : "邀請成功！你獲得了 1 個月 Pro",
-          body: banked
-            ? "你邀請的朋友已完成驗證並解出第一題。因為你目前有付費訂閱，這 1 個月會先存著，訂閱結束後自動接續生效，不會影響扣款。"
-            : `你邀請的朋友已完成驗證並解出第一題。Pro 已延長至 ${formatTaipeiDate(endsAt!)}（台灣時間），到期不會自動扣款。`,
-          link: "/invite",
-        } });
-        results.push({ id: referral.id, banked, endsAt });
-        lifetime++;
-        monthly++;
-      }
+export async function grantReferral(referralId: string, now = new Date()): Promise<boolean> {
+  const peek = await prisma.referral.findUnique({ where: { id: referralId }, select: { inviterId: true, inviteeId: true, status: true } });
+  if (!peek || peek.status !== "PENDING" || !peek.inviteeId) return false;
+  const outcome = await prisma.$transaction(async (tx) => {
+    await lockBilling(tx, peek.inviterId, peek.inviteeId);
+    const referral = await tx.referral.findUnique({ where: { id: referralId }, include: {
+      invitee: { select: { id: true, deletionRequestedAt: true } },
+      inviter: { select: { id: true, handle: true, deletionRequestedAt: true } },
+    } });
+    if (!referral || referral.status !== "PENDING" || !referral.qualifiedAt) return null;
+    const invitee = referral.invitee;
+    if (!invitee || invitee.deletionRequestedAt) {
+      await tx.referral.updateMany({ where: { id: referralId, status: "PENDING" }, data: { status: "NOT_ELIGIBLE", ineligibleReason: "ACCOUNT_DELETED" } });
+      return null;
     }
-    await applyBankedTx(tx, inviterId, now);
-    return results;
+    if (await tx.referral.findUnique({ where: { rewardedEmailHash: referral.inviteeEmailHash }, select: { id: true } })) {
+      await tx.referral.updateMany({ where: { id: referralId, status: "PENDING" }, data: { status: "NOT_ELIGIBLE", ineligibleReason: "DUPLICATE_IDENTITY" } });
+      return null;
+    }
+    const inviter = referral.inviter && !referral.inviter.deletionRequestedAt ? referral.inviter : null;
+    const inviterEarns = !!inviter && await tx.referral.count({ where: inviterRewardsWhere(inviter.id) }) < REFERRAL_LIFETIME_CAP;
+    const claimed = await tx.referral.updateMany({
+      where: { id: referralId, status: "PENDING" },
+      data: { status: "REWARDED", rewardedAt: now, rewardedEmailHash: referral.inviteeEmailHash,
+        inviteeRewardDays: REFERRAL_REWARD_DAYS, inviterRewardDays: inviterEarns ? REFERRAL_REWARD_DAYS : null },
+    });
+    if (claimed.count === 0) return null;
+
+    const inviteeBanked = await hasPaidSubscription(tx, invitee.id, now);
+    const inviteeEnds = inviteeBanked ? null : (await applySide(tx, referralId, "invitee", invitee.id, REFERRAL_REWARD_DAYS, now)).endsAt;
+    const from = inviter?.handle ?? "邀請你的朋友";
+    await tx.notification.create({ data: {
+      userId: invitee.id, type: "referral",
+      title: inviteeBanked ? "歡迎禮：1 個月 Pro 已存入" : "歡迎禮：你獲得了 1 個月 Pro",
+      body: inviteeBanked
+        ? `感謝你透過 ${from} 的邀請加入並解出第一題。因為你目前有付費訂閱，這 1 個月會先存著，訂閱結束後自動接續生效，不會影響扣款。`
+        : `感謝你透過 ${from} 的邀請加入並解出第一題。Pro 可使用至 ${formatTaipeiDate(inviteeEnds!)}（台灣時間），到期不會自動扣款。`,
+      link: "/invite",
+    } });
+
+    let inviterBanked = false, inviterEnds: Date | null = null;
+    if (inviter && inviterEarns) {
+      inviterBanked = await hasPaidSubscription(tx, inviter.id, now);
+      if (!inviterBanked) inviterEnds = (await applySide(tx, referralId, "inviter", inviter.id, REFERRAL_REWARD_DAYS, now)).endsAt;
+      await tx.notification.create({ data: {
+        userId: inviter.id, type: "referral",
+        title: inviterBanked ? "邀請成功！1 個月 Pro 已存入" : "邀請成功！你獲得了 1 個月 Pro",
+        body: inviterBanked
+          ? "你邀請的朋友已完成驗證並解出第一題，你們各獲得 1 個月 Pro。因為你目前有付費訂閱，你的這 1 個月會先存著，訂閱結束後自動接續生效，不會影響扣款。"
+          : `你邀請的朋友已完成驗證並解出第一題，你們各獲得 1 個月 Pro。你的 Pro 已延長至 ${formatTaipeiDate(inviterEnds!)}（台灣時間），到期不會自動扣款。`,
+        link: "/invite",
+      } });
+    } else if (inviter) {
+      await tx.notification.create({ data: {
+        userId: inviter.id, type: "referral", title: "又有一位朋友加入了",
+        body: `你邀請的朋友已完成驗證並解出第一題，並獲得了 1 個月 Pro。你已經領滿 ${REFERRAL_LIFETIME_CAP} 個月的邀請獎勵，這次你不會再獲得 Pro，謝謝你持續推薦 judge.！`,
+        link: "/invite",
+      } });
+    }
+    return { inviterId: inviter?.id ?? null, inviteeId: invitee.id, inviterEarns, inviterBanked, inviterEnds, inviteeBanked, inviteeEnds };
   });
-  for (const grant of granted) {
-    logger.log({ event: "referral_reward_granted", referralId: grant.id, inviterId, days: REFERRAL_REWARD_DAYS, banked: grant.banked, planExpiresAt: grant.endsAt?.toISOString() ?? null });
-  }
-  return granted.length;
+  if (!outcome) return false;
+  logger.log({ event: "referral_reward_granted", referralId, days: REFERRAL_REWARD_DAYS,
+    inviteeId: outcome.inviteeId, inviteeBanked: outcome.inviteeBanked, inviteePlanExpiresAt: outcome.inviteeEnds?.toISOString() ?? null,
+    inviterId: outcome.inviterId, inviterRewarded: outcome.inviterEarns, inviterBanked: outcome.inviterBanked, inviterPlanExpiresAt: outcome.inviterEnds?.toISOString() ?? null });
+  return true;
 }
 
-/** Re-checks this inviter's unfinished invites; the safety net behind the AC/verification hooks
- * whenever the inviter looks at their progress. */
-export async function refreshInviter(inviterId: string): Promise<void> {
+/** Re-checks this user's unfinished invites (both the ones they sent and their own) and applies
+ * anything banked; the safety net behind the AC/verification hooks whenever they look at it. */
+export async function refreshReferrals(userId: string): Promise<void> {
   const pending = await prisma.referral.findMany({
-    where: { inviterId, status: "PENDING", qualifiedAt: null }, select: { id: true, inviteeId: true, inviterId: true }, take: 200,
+    where: { status: "PENDING", OR: [{ inviterId: userId }, { inviteeId: userId }] }, select: { id: true, inviteeId: true, qualifiedAt: true }, take: 200,
   });
-  await markQualified(pending);
-  const queued = await prisma.referral.count({ where: { inviterId, status: "PENDING", qualifiedAt: { not: null } } });
-  const banked = await prisma.referral.count({ where: { inviterId, status: "REWARDED", rewardAppliedAt: null } });
-  if (queued > 0 || banked > 0) await processInviter(inviterId);
+  const ready = [...pending.filter((r) => r.qualifiedAt).map((r) => r.id), ...await markQualified(pending.filter((r) => !r.qualifiedAt))];
+  for (const id of ready) await grantReferral(id);
+  await applyBankedReferralRewards(userId);
 }
 
-/** Periodic catch-up: monthly slots that reopened, invites whose hook was missed, and banked
+/** Periodic catch-up: invites whose hook was missed or whose grant was interrupted, and banked
  * rewards whose subscription has ended. Every step is idempotent, so several replicas may run it. */
 export async function sweepReferrals(): Promise<void> {
-  const missed = await prisma.$queryRaw<{ id: string; inviteeId: string; inviterId: string }[]>`
-    SELECT r.id, r."inviteeId", r."inviterId" FROM referrals r JOIN users u ON u.id = r."inviteeId"
-    WHERE r.status = 'PENDING' AND r."qualifiedAt" IS NULL AND r."inviterId" IS NOT NULL
+  const missed = await prisma.$queryRaw<{ id: string; inviteeId: string }[]>`
+    SELECT r.id, r."inviteeId" FROM referrals r JOIN users u ON u.id = r."inviteeId"
+    WHERE r.status = 'PENDING' AND r."qualifiedAt" IS NULL
       AND u."emailVerifiedAt" IS NOT NULL AND u."deletionRequestedAt" IS NULL
       AND EXISTS (SELECT 1 FROM submissions s WHERE s."userId" = u.id AND s.verdict = 'AC')
     LIMIT 200`;
-  const inviters = await markQualified(missed);
-  const queued = await prisma.referral.findMany({ where: { status: "PENDING", qualifiedAt: { not: null }, inviterId: { not: null } }, distinct: ["inviterId"], select: { inviterId: true }, take: 200 });
-  const banked = await prisma.referral.findMany({ where: { status: "REWARDED", rewardAppliedAt: null, inviterId: { not: null } }, distinct: ["inviterId"], select: { inviterId: true }, take: 200 });
-  for (const row of [...queued, ...banked]) if (row.inviterId) inviters.add(row.inviterId);
-  for (const inviterId of inviters) {
-    await processInviter(inviterId).catch((error) => logger.error({ event: "referral_sweep_failed", inviterId, error: error instanceof Error ? error.message : String(error) }));
+  await markQualified(missed);
+  const ready = await prisma.referral.findMany({ where: { status: "PENDING", qualifiedAt: { not: null } }, select: { id: true }, take: 200 });
+  for (const { id } of ready) {
+    await grantReferral(id).catch((error) => logger.error({ event: "referral_sweep_failed", referralId: id, error: error instanceof Error ? error.message : String(error) }));
+  }
+  const [inviters, invitees] = await Promise.all([
+    prisma.referral.findMany({ where: { status: "REWARDED", inviterRewardDays: { not: null }, inviterRewardAppliedAt: null, inviterId: { not: null } }, distinct: ["inviterId"], select: { inviterId: true }, take: 200 }),
+    prisma.referral.findMany({ where: { status: "REWARDED", inviteeRewardDays: { not: null }, inviteeRewardAppliedAt: null, inviteeId: { not: null } }, select: { inviteeId: true }, take: 200 }),
+  ]);
+  const users = new Set([...inviters.map((r) => r.inviterId!), ...invitees.map((r) => r.inviteeId!)]);
+  for (const userId of users) {
+    await applyBankedReferralRewards(userId).catch((error) => logger.error({ event: "referral_sweep_failed", userId, error: error instanceof Error ? error.message : String(error) }));
   }
 }
 
 function stageOf(referral: Referral & { invitee: { emailVerifiedAt: Date | null } | null }, solved: Set<string>): ReferralStage {
-  if (referral.status === "REWARDED") return referral.rewardAppliedAt ? "REWARDED" : "BANKED";
+  if (referral.status === "REWARDED") {
+    if (referral.inviterRewardDays === null) return "CAP_REACHED";
+    return referral.inviterRewardAppliedAt ? "REWARDED" : "BANKED";
+  }
   if (referral.status === "REVOKED") return "REVOKED";
   if (referral.status === "NOT_ELIGIBLE") return "NOT_ELIGIBLE";
-  if (referral.qualifiedAt) return "QUEUED";
+  if (referral.qualifiedAt) return "PROCESSING";
   if (!referral.invitee?.emailVerifiedAt) return "VERIFY_EMAIL";
-  return referral.inviteeId && solved.has(referral.inviteeId) ? "QUEUED" : "FIRST_AC";
+  return referral.inviteeId && solved.has(referral.inviteeId) ? "PROCESSING" : "FIRST_AC";
+}
+
+async function welcomeOf(userId: string, emailVerified: boolean): Promise<ReferralWelcome | null> {
+  const referral = await prisma.referral.findUnique({ where: { inviteeId: userId }, include: { inviter: { select: { handle: true } } } });
+  if (!referral) return null;
+  let stage: ReferralWelcome["stage"];
+  if (referral.status === "REWARDED") stage = referral.inviteeRewardAppliedAt ? "REWARDED" : "BANKED";
+  else if (referral.status === "REVOKED" || referral.status === "NOT_ELIGIBLE") stage = referral.status;
+  else if (referral.qualifiedAt) stage = "PROCESSING";
+  else if (!emailVerified) stage = "VERIFY_EMAIL";
+  else stage = (await solvedAny([userId])).has(userId) ? "PROCESSING" : "FIRST_AC";
+  return { inviterHandle: referral.inviter?.handle ?? null, stage, rewardDays: referral.inviteeRewardDays ?? REFERRAL_REWARD_DAYS };
 }
 
 function proActive(user: Pick<User, "plan" | "planExpiresAt" | "isStudent" | "role">, now: Date): boolean {
@@ -354,25 +401,18 @@ function proActive(user: Pick<User, "plan" | "planExpiresAt" | "isStudent" | "ro
 
 export async function referralOverview(userId: string, now = new Date()): Promise<ReferralOverview> {
   const code = await ensureReferralCode(userId);
-  try { await refreshInviter(userId); } catch (error) {
-    logger.error({ event: "referral_refresh_failed", inviterId: userId, error: error instanceof Error ? error.message : String(error) });
+  try { await refreshReferrals(userId); } catch (error) {
+    logger.error({ event: "referral_refresh_failed", userId, error: error instanceof Error ? error.message : String(error) });
   }
-  const [user, referrals, activeSubscriptions] = await Promise.all([
+  const [user, referrals, activeSubscriptions, lifetimeUsed, bankedDays] = await Promise.all([
     prisma.user.findUniqueOrThrow({ where: { id: userId } }),
     prisma.referral.findMany({ where: { inviterId: userId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 200,
       include: { invitee: { select: { handle: true, emailVerifiedAt: true } } } }),
     prisma.subscription.count({ where: { userId, status: "ACTIVE" } }),
+    prisma.referral.count({ where: inviterRewardsWhere(userId) }),
+    bankedReferralDays(userId),
   ]);
   const solved = await solvedAny(referrals.filter((r) => r.status === "PENDING" && r.inviteeId).map((r) => r.inviteeId!));
-  const monthStart = taipeiMonthStart(now);
-  const [lifetimeUsed, monthlyUsed, counts] = await Promise.all([
-    prisma.referral.count({ where: { inviterId: userId, status: "REWARDED" } }),
-    prisma.referral.count({ where: { inviterId: userId, status: "REWARDED", rewardedAt: { gte: monthStart } } }),
-    prisma.referral.groupBy({ by: ["status"], where: { inviterId: userId }, _count: { _all: true } }),
-  ]);
-  const queued = await prisma.referral.count({ where: { inviterId: userId, status: "PENDING", qualifiedAt: { not: null } } });
-  const byStatus = Object.fromEntries(counts.map((c) => [c.status, c._count._all])) as Partial<Record<string, number>>;
-  const registered = counts.reduce((sum, c) => sum + c._count._all, 0);
   const invitees: ReferralInviteeView[] = referrals.map((referral) => ({
     id: referral.id,
     name: referral.invitee ? maskHandle(referral.invitee.handle) : "",
@@ -384,66 +424,89 @@ export async function referralOverview(userId: string, now = new Date()): Promis
   return {
     code,
     rewardDays: REFERRAL_REWARD_DAYS,
-    caps: { lifetime: REFERRAL_LIFETIME_CAP, monthly: REFERRAL_MONTHLY_CAP, lifetimeUsed, monthlyUsed },
-    counts: { registered, inProgress: (byStatus.PENDING ?? 0) - queued, queued, rewarded: byStatus.REWARDED ?? 0 },
-    bankedDays: referrals.filter((r) => r.status === "REWARDED" && !r.rewardAppliedAt).reduce((sum, r) => sum + (r.rewardDays ?? 0), 0),
+    caps: { lifetime: REFERRAL_LIFETIME_CAP, lifetimeUsed: Math.min(lifetimeUsed, REFERRAL_LIFETIME_CAP) },
+    counts: {
+      registered: referrals.length,
+      inProgress: invitees.filter((i) => ["VERIFY_EMAIL", "FIRST_AC", "PROCESSING"].includes(i.stage)).length,
+      rewarded: invitees.filter((i) => i.stage === "REWARDED" || i.stage === "BANKED").length,
+      overCap: invitees.filter((i) => i.stage === "CAP_REACHED").length,
+    },
+    bankedDays,
     plan: pro ? "PRO" : "FREE",
     planExpiresAt: pro && user.planExpiresAt && +user.planExpiresAt > +now ? user.planExpiresAt.toISOString() : null,
     hasActiveSubscription: activeSubscriptions > 0,
     invitees,
+    welcome: await welcomeOf(userId, !!user.emailVerifiedAt),
   };
 }
 
 export async function referralAnnouncement(userId: string): Promise<ReferralAnnouncement | null> {
-  const unseen = await prisma.referral.findMany({ where: { inviterId: userId, status: "REWARDED", announcedAt: null }, select: { rewardDays: true, rewardAppliedAt: true } });
-  if (unseen.length === 0) return null;
+  const [asInviter, asInvitee] = await Promise.all([
+    prisma.referral.findMany({ where: { inviterId: userId, status: "REWARDED", inviterRewardDays: { not: null }, inviterAnnouncedAt: null }, select: { inviterRewardDays: true, inviterRewardAppliedAt: true } }),
+    prisma.referral.findFirst({ where: { inviteeId: userId, status: "REWARDED", inviteeAnnouncedAt: null }, select: { inviteeRewardDays: true, inviteeRewardAppliedAt: true, inviter: { select: { handle: true } } } }),
+  ]);
+  if (asInviter.length === 0 && !asInvitee) return null;
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { planExpiresAt: true } });
   return {
-    count: unseen.length,
-    days: unseen.reduce((sum, r) => sum + (r.rewardDays ?? 0), 0),
-    banked: unseen.some((r) => !r.rewardAppliedAt),
+    invitee: asInvitee ? { days: asInvitee.inviteeRewardDays ?? REFERRAL_REWARD_DAYS, banked: !asInvitee.inviteeRewardAppliedAt, inviterHandle: asInvitee.inviter?.handle ?? null } : null,
+    inviter: asInviter.length ? {
+      count: asInviter.length,
+      days: asInviter.reduce((sum, r) => sum + (r.inviterRewardDays ?? 0), 0),
+      banked: asInviter.some((r) => !r.inviterRewardAppliedAt),
+    } : null,
     planExpiresAt: user?.planExpiresAt && +user.planExpiresAt > Date.now() ? user.planExpiresAt.toISOString() : null,
   };
 }
 
 export async function acknowledgeReferralAnnouncement(userId: string): Promise<{ ok: true }> {
-  await prisma.referral.updateMany({ where: { inviterId: userId, status: "REWARDED", announcedAt: null }, data: { announcedAt: new Date() } });
+  const now = new Date();
+  await prisma.referral.updateMany({ where: { inviterId: userId, status: "REWARDED", inviterAnnouncedAt: null }, data: { inviterAnnouncedAt: now } });
+  await prisma.referral.updateMany({ where: { inviteeId: userId, status: "REWARDED", inviteeAnnouncedAt: null }, data: { inviteeAnnouncedAt: now } });
   return { ok: true };
 }
 
+/** Takes back the unused part of one side's applied interval (the same arithmetic as a refund).
+ * A banked reward that was never applied simply never will be. */
+async function takeBack(tx: Tx, userId: string, startsAt: Date | null, endsAt: Date | null, appliedAt: Date | null, now: Date): Promise<Date | null> {
+  await tx.$executeRaw`SELECT 1 FROM users WHERE id = ${userId} FOR UPDATE`;
+  const user = await tx.user.findUnique({ where: { id: userId } });
+  if (!user) return null;
+  if (!appliedAt || !startsAt || !endsAt || !user.planExpiresAt) return user.planExpiresAt;
+  const access = accessAfterRefund(user.planExpiresAt, startsAt, endsAt, now);
+  await tx.user.update({ where: { id: userId }, data: access });
+  return access.planExpiresAt;
+}
+
 /**
- * Admin action against an abusive reward. Takes back only the part of the reward's Pro interval
- * that has not been used yet (the same arithmetic as a refund), keeps the mailbox marked as
- * already rewarded, and tells the inviter.
+ * Admin action against an abusive invite. Revokes BOTH sides at once: the pair was granted as one
+ * event, and farming almost always means one person controls both accounts, so a half-revoke would
+ * leave the abuser holding the other half. Takes back only what is still unused on each side,
+ * keeps the mailbox marked as already rewarded, still counts toward the inviter's cap, and tells
+ * both users.
  */
 export async function revokeReferralReward(referralId: string, adminId: string, reason: string, now = new Date()) {
   const referral = await prisma.referral.findUnique({ where: { id: referralId } });
   if (!referral) return { ok: false as const, error: "NOT_FOUND" as const };
-  if (referral.status !== "REWARDED" || !referral.inviterId) return { ok: false as const, error: "NOT_REWARDED" as const };
-  const inviterId = referral.inviterId;
+  if (referral.status !== "REWARDED") return { ok: false as const, error: "NOT_REWARDED" as const };
   const result = await prisma.$transaction(async (tx) => {
-    await lockBilling(tx, inviterId);
+    await lockBilling(tx, referral.inviterId, referral.inviteeId);
     const current = await tx.referral.findUniqueOrThrow({ where: { id: referralId } });
     if (current.status !== "REWARDED") return null;
-    await tx.$executeRaw`SELECT 1 FROM users WHERE id = ${inviterId} FOR UPDATE`;
-    const user = await tx.user.findUniqueOrThrow({ where: { id: inviterId } });
-    let planExpiresAt = user.planExpiresAt;
-    if (current.rewardAppliedAt && current.rewardStartsAt && current.rewardEndsAt && user.planExpiresAt) {
-      const access = accessAfterRefund(user.planExpiresAt, current.rewardStartsAt, current.rewardEndsAt, now);
-      await tx.user.update({ where: { id: inviterId }, data: access });
-      planExpiresAt = access.planExpiresAt;
-    }
+    const inviterExpiry = current.inviterId && current.inviterRewardDays
+      ? await takeBack(tx, current.inviterId, current.inviterRewardStartsAt, current.inviterRewardEndsAt, current.inviterRewardAppliedAt, now) : undefined;
+    const inviteeExpiry = current.inviteeId && current.inviteeRewardDays
+      ? await takeBack(tx, current.inviteeId, current.inviteeRewardStartsAt, current.inviteeRewardEndsAt, current.inviteeRewardAppliedAt, now) : undefined;
     await tx.referral.update({ where: { id: referralId }, data: { status: "REVOKED", revokedAt: now, revokedById: adminId, revokeReason: reason } });
-    await tx.notification.create({ data: {
-      userId: inviterId, type: "referral", title: "一筆邀請獎勵已撤銷",
-      body: "經審核，這筆邀請不符合「邀請新朋友」的規則，尚未使用的 Pro 天數已收回。如有疑問，請透過常見問題頁聯絡我們。",
-      link: "/invite",
-    } });
-    return planExpiresAt;
+    const body = "經審核，這筆邀請不符合「邀請新朋友」的規則，相關的邀請獎勵已撤銷，尚未使用的 Pro 天數已收回。如有疑問，請透過常見問題頁聯絡我們。";
+    for (const userId of [current.inviterRewardDays ? current.inviterId : null, current.inviteeId]) {
+      if (userId) await tx.notification.create({ data: { userId, type: "referral", title: "一筆邀請獎勵已撤銷", body, link: "/invite" } });
+    }
+    return { inviterExpiry, inviteeExpiry };
   });
   if (result === null) return { ok: false as const, error: "NOT_REWARDED" as const };
-  logger.warn({ event: "referral_reward_revoked", referralId, inviterId, adminId, applied: !!referral.rewardAppliedAt, planExpiresAt: result?.toISOString() ?? null });
-  return { ok: true as const, planExpiresAt: result };
+  logger.warn({ event: "referral_reward_revoked", referralId, adminId, inviterId: referral.inviterId, inviteeId: referral.inviteeId,
+    inviterPlanExpiresAt: result.inviterExpiry?.toISOString() ?? null, inviteePlanExpiresAt: result.inviteeExpiry?.toISOString() ?? null });
+  return { ok: true as const, inviterPlanExpiresAt: result.inviterExpiry ?? null, inviteePlanExpiresAt: result.inviteeExpiry ?? null };
 }
 
 export async function adminListReferrals(filter: { status?: Referral["status"]; q?: string }) {
@@ -460,22 +523,27 @@ export async function adminListReferrals(filter: { status?: Referral["status"]; 
   const nearby = inviterIds.length
     ? await prisma.referral.findMany({ where: { inviterId: { in: inviterIds } }, select: { id: true, inviterId: true, createdAt: true } })
     : [];
-  const [rewarded, banked, revoked, monthly] = await Promise.all([
+  const [rewarded, banked, revoked, overCap] = await Promise.all([
     prisma.referral.count({ where: { status: "REWARDED" } }),
-    prisma.referral.count({ where: { status: "REWARDED", rewardAppliedAt: null } }),
+    prisma.referral.count({ where: { status: "REWARDED", OR: [
+      { inviterRewardDays: { not: null }, inviterRewardAppliedAt: null },
+      { inviteeRewardDays: { not: null }, inviteeRewardAppliedAt: null },
+    ] } }),
     prisma.referral.count({ where: { status: "REVOKED" } }),
-    prisma.referral.count({ where: { status: "REWARDED", rewardedAt: { gte: taipeiMonthStart() } } }),
+    prisma.referral.count({ where: { status: "REWARDED", inviterRewardDays: null } }),
   ]);
   return {
-    summary: { rewarded, banked, revoked, rewardedThisMonth: monthly },
+    summary: { rewarded, banked, revoked, overCap },
     items: rows.map((row) => ({
       id: row.id,
       inviter: row.inviter,
       invitee: row.invitee ? { id: row.invitee.id, handle: row.invitee.handle, emailVerified: !!row.invitee.emailVerifiedAt } : null,
       channel: row.channel, status: row.status, ineligibleReason: row.ineligibleReason,
       createdAt: row.createdAt.toISOString(), qualifiedAt: row.qualifiedAt?.toISOString() ?? null,
-      rewardedAt: row.rewardedAt?.toISOString() ?? null, rewardAppliedAt: row.rewardAppliedAt?.toISOString() ?? null,
-      rewardDays: row.rewardDays, revokedAt: row.revokedAt?.toISOString() ?? null, revokeReason: row.revokeReason,
+      rewardedAt: row.rewardedAt?.toISOString() ?? null,
+      inviterRewardDays: row.inviterRewardDays, inviterRewardAppliedAt: row.inviterRewardAppliedAt?.toISOString() ?? null,
+      inviteeRewardDays: row.inviteeRewardDays, inviteeRewardAppliedAt: row.inviteeRewardAppliedAt?.toISOString() ?? null,
+      revokedAt: row.revokedAt?.toISOString() ?? null, revokeReason: row.revokeReason,
       inviterBurst: nearby.filter((other) => other.inviterId === row.inviterId && other.id !== row.id && Math.abs(+other.createdAt - +row.createdAt) <= 3600_000).length,
     })),
   };

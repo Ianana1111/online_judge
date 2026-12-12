@@ -3,16 +3,13 @@ import { z } from "zod";
 /** Invite rewards ("邀請好友送 Pro"). The rules live here so the API that enforces them and the
  * pages that explain them can never disagree. */
 
-/** One successful invite earns the inviter this many days of Pro (shown as "1 個月"). The same
- * 30-day unit the rest of billing uses for a month of access. */
+/** A successful invite gives this many days of Pro (shown as "1 個月") to BOTH sides: the friend
+ * who joined and the inviter. The same 30-day unit the rest of billing uses for a month. */
 export const REFERRAL_REWARD_DAYS = 30;
-/** Rewards an account can ever earn. Twelve months is roughly the value of one yearly plan, which
- * bounds what a single account can extract by farming invites. */
-export const REFERRAL_LIFETIME_CAP = 12;
-/** Rewards granted per calendar month (Asia/Taipei). Further qualified invites wait in a queue and
- * are granted automatically in a following month, so a class inviting friends together still
- * pays out, only spread over time. */
-export const REFERRAL_MONTHLY_CAP = 3;
+/** Rewards an inviter can ever earn: three successful invites, three months. Further friends can
+ * still join through the link and still get their own month, but the inviter earns nothing more.
+ * The friend's reward never counts toward this cap. */
+export const REFERRAL_LIFETIME_CAP = 3;
 /** How long an invite link click is remembered in the browser before signing up. */
 export const REFERRAL_ATTRIBUTION_DAYS = 30;
 
@@ -69,9 +66,10 @@ export type ReferralStatus = "PENDING" | "REWARDED" | "NOT_ELIGIBLE" | "REVOKED"
 export type ReferralStage =
   | "VERIFY_EMAIL" // signed up, email not verified yet
   | "FIRST_AC" // verified, has not solved a problem yet
-  | "QUEUED" // qualified, waiting for next month's reward slots
-  | "REWARDED" // Pro already added
-  | "BANKED" // reward stored; starts after the inviter's paid subscription ends
+  | "PROCESSING" // met every condition; the rewards are being granted right now
+  | "REWARDED" // the inviter's month was added
+  | "BANKED" // the inviter's month is stored; starts after their paid subscription ends
+  | "CAP_REACHED" // the friend joined and got their month; the inviter had already earned the maximum
   | "NOT_ELIGIBLE"
   | "REVOKED";
 
@@ -83,16 +81,25 @@ export interface ReferralInviteeView {
   rewardedAt: string | null;
 }
 
+/** The signed-in user's own welcome month, when they joined through someone's link. */
+export interface ReferralWelcome {
+  inviterHandle: string | null;
+  stage: "VERIFY_EMAIL" | "FIRST_AC" | "PROCESSING" | "REWARDED" | "BANKED" | "NOT_ELIGIBLE" | "REVOKED";
+  rewardDays: number;
+}
+
 export interface ReferralOverview {
   code: string;
   rewardDays: number;
-  caps: { lifetime: number; monthly: number; lifetimeUsed: number; monthlyUsed: number };
-  counts: { registered: number; inProgress: number; rewarded: number; queued: number };
+  caps: { lifetime: number; lifetimeUsed: number };
+  /** overCap: friends who completed after the inviter had reached the cap (they still got Pro). */
+  counts: { registered: number; inProgress: number; rewarded: number; overCap: number };
   bankedDays: number;
   plan: "FREE" | "PRO";
   planExpiresAt: string | null;
   hasActiveSubscription: boolean;
   invitees: ReferralInviteeView[];
+  welcome: ReferralWelcome | null;
 }
 
 export interface ReferralInviter {
@@ -100,10 +107,11 @@ export interface ReferralInviter {
   avatarUrl: string | null;
 }
 
+/** Rewards the user has not been told about yet. `invitee` is their own welcome month (they joined
+ * through a link); `inviter` sums the months earned from friends. */
 export interface ReferralAnnouncement {
-  count: number;
-  days: number;
-  banked: boolean;
+  invitee: { days: number; banked: boolean; inviterHandle: string | null } | null;
+  inviter: { count: number; days: number; banked: boolean } | null;
   planExpiresAt: string | null;
 }
 
@@ -126,8 +134,11 @@ export interface AdminReferralRow {
   createdAt: string;
   qualifiedAt: string | null;
   rewardedAt: string | null;
-  rewardAppliedAt: string | null;
-  rewardDays: number | null;
+  /** Null when the inviter had already reached the lifetime cap (the friend was still rewarded). */
+  inviterRewardDays: number | null;
+  inviterRewardAppliedAt: string | null;
+  inviteeRewardDays: number | null;
+  inviteeRewardAppliedAt: string | null;
   revokedAt: string | null;
   revokeReason: string | null;
   /** Other referrals of the same inviter created within an hour of this one: bursts are the
