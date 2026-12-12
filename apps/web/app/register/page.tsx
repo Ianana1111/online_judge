@@ -1,12 +1,35 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 import GoogleLoginButton from "@/components/GoogleLoginButton";
+import Avatar from "@/components/Avatar";
 import { useT } from "@/lib/i18n/LocaleContext";
+import { clearReferralCode, readReferralCode, storeReferralCode, type InviterPreview } from "@/lib/referral";
+
+/** Shown when the visitor arrived through a friend's invite link. Invalid or stale codes are
+ * dropped quietly: signing up always works, just without attribution. */
+function useInvite() {
+  const [invite, setInvite] = useState<{ code: string; inviter: InviterPreview } | null>(null);
+  useEffect(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get("ref");
+    if (fromUrl) storeReferralCode(fromUrl);
+    const code = readReferralCode();
+    if (!code) return;
+    let cancelled = false;
+    apiFetch<InviterPreview>(`/referrals/codes/${code}`)
+      .then((inviter) => { if (!cancelled) setInvite({ code, inviter }); })
+      .catch((error) => { if (error instanceof ApiError && error.status === 404) clearReferralCode(); });
+    return () => { cancelled = true; };
+  }, []);
+  return {
+    invite,
+    remove() { clearReferralCode(); setInvite(null); },
+  };
+}
 
 export default function RegisterPage() {
   const t = useT();
@@ -18,13 +41,18 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const { invite, remove } = useInvite();
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      await apiFetch("/auth/register", { method: "POST", body: { handle, email, password } });
+      // The code still in storage is sent even if the inviter preview failed to load; the server
+      // decides whether it is valid.
+      const ref = readReferralCode() ?? undefined;
+      await apiFetch("/auth/register", { method: "POST", body: { handle, email, password, ...(ref ? { ref } : {}) } });
+      clearReferralCode();
       await hydrate();
       router.push("/");
     } catch (e) {
@@ -36,6 +64,22 @@ export default function RegisterPage() {
 
   return (
     <div className="mx-auto max-w-sm py-12">
+      {invite && (
+        <section aria-label={t("Invitation")} className="mb-6 rounded-xl border border-brand/30 bg-brand/[0.07] p-4">
+          <div className="flex items-center gap-3">
+            <Avatar avatarUrl={invite.inviter.avatarUrl} handle={invite.inviter.handle} size={36} />
+            <p className="min-w-0 text-sm font-semibold leading-5 text-ink-50">
+              {t("{handle} invited you to judge.", { handle: invite.inviter.handle })}
+            </p>
+          </div>
+          <p className="mt-2 text-xs leading-5 text-ink-300">
+            {t("Practising here is free. Once you verify your email and solve your first problem, {handle} gets 1 month of Pro as a thank-you.", { handle: invite.inviter.handle })}
+          </p>
+          <button type="button" onClick={remove} className="mt-2 text-xs text-ink-400 underline underline-offset-4 hover:text-ink-200">
+            {t("Not invited by this person? Remove")}
+          </button>
+        </section>
+      )}
       <h1 className="mb-6 font-display text-2xl font-bold text-ink-50">{t("Create an account")}</h1>
       <form onSubmit={onSubmit} className="space-y-4">
         <div>

@@ -11,6 +11,7 @@ const SIDEBAR_GROUPS = [
     { href: "/admin/agent-ops", label: "AI 維運中心" },
     { href: "/admin/analytics", label: "數據分析" },
     { href: "/admin/billing", label: "金流與退款" },
+    { href: "/admin/referrals", label: "邀請獎勵" },
     { href: "/admin/services", label: "外部服務與費用" },
   ] },
   { label: "內容與會員", links: [

@@ -99,6 +99,14 @@ export default function UserMenu({
           >
             {t("Settings")}
           </Link>
+          <Link
+            href="/invite"
+            onClick={() => setOpen(false)}
+            className="flex items-center justify-between gap-2 rounded px-3 py-2 text-sm text-ink-200 hover:bg-ink-800"
+          >
+            {t("Invite friends")}
+            <span className="rounded-full bg-brand/15 px-1.5 py-0.5 text-[10px] font-semibold text-brand">{t("Free Pro")}</span>
+          </Link>
           <div className="my-1 border-t border-ink-800" />
           <button
             type="button"

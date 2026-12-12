@@ -1,0 +1,30 @@
+import type { Metadata } from "next";
+import { normalizeReferralCode } from "@oj/shared";
+import { serverFetch } from "@/lib/serverApi";
+import { SITE_URL } from "@/lib/site";
+import type { InviterPreview } from "@/lib/referral";
+import InviteLanding from "./InviteLanding";
+
+const DESCRIPTION = "在 judge. 練習 CPE、GPE 與 UVa 題目，線上即時評測、虛擬模擬考與繁中詳解。免費註冊就能開始。";
+
+// Previews in LINE, Discord and Facebook come from these tags, so a shared invite shows who sent
+// it. Personal links stay out of search results.
+export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
+  const { code } = await params;
+  const normalized = normalizeReferralCode(code);
+  const inviter = normalized ? await serverFetch<InviterPreview>(`/referrals/codes/${normalized}`) : null;
+  const title = inviter ? `${inviter.handle} 邀請你一起在 judge. 練程式` : "加入 judge. 一起練程式";
+  const url = `${SITE_URL}/i/${normalized ?? code}`;
+  return {
+    title,
+    description: DESCRIPTION,
+    robots: { index: false, follow: false },
+    openGraph: { type: "website", title, description: DESCRIPTION, url, siteName: "judge.", locale: "zh_TW" },
+    twitter: { card: "summary_large_image", title, description: DESCRIPTION },
+  };
+}
+
+export default async function InvitePage({ params }: { params: Promise<{ code: string }> }) {
+  const { code } = await params;
+  return <InviteLanding code={normalizeReferralCode(code)} />;
+}

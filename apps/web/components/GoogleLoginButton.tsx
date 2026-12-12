@@ -1,5 +1,6 @@
 import { apiUrl } from "@/lib/api";
 import { useT } from "@/lib/i18n/LocaleContext";
+import { readReferralCode } from "@/lib/referral";
 
 export default function GoogleLoginButton({ disabled = false }: { disabled?: boolean }) {
   const t = useT();
@@ -7,7 +8,13 @@ export default function GoogleLoginButton({ disabled = false }: { disabled?: boo
     <a
       href={disabled ? undefined : apiUrl("/auth/google")}
       aria-disabled={disabled}
-      onClick={(e) => disabled && e.preventDefault()}
+      onClick={(e) => {
+        if (disabled) { e.preventDefault(); return; }
+        // A pending invite rides along; the API only uses it if Google creates a new account.
+        // Read at click time so removing the invite on the register page takes effect.
+        const ref = readReferralCode();
+        if (ref) { e.preventDefault(); window.location.assign(`${apiUrl("/auth/google")}?ref=${encodeURIComponent(ref)}`); }
+      }}
       className={`oj-btn-secondary flex w-full items-center justify-center gap-2 ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
     >
       <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true">

@@ -372,6 +372,11 @@ export default function UpgradePlanPage() {
                         : t("Subscribed — renews automatically")}
                     </p>
                     {status.subscription.launchPriceLocked && <LaunchPriceLocked />}
+                    {!!status.referralBankedDays && (
+                      <p className="mt-2 text-xs leading-5 text-ink-300">
+                        {t("Plus {days} days of Pro from invites, starting after your subscription ends.", { days: status.referralBankedDays })}
+                      </p>
+                    )}
                   </>
                 ) : isPro ? (
                   <div data-testid="pro-access-status" className="mb-6 mt-2 rounded-xl border border-verdict-ac/20 bg-verdict-ac/5 px-4 py-3">
@@ -460,6 +465,26 @@ export default function UpgradePlanPage() {
                 )}
               </div>
             </div>
+          )}
+          {!notApplicable && (!user || !isLoading) && (
+            <Link
+              href="/invite"
+              className="group flex flex-col gap-3 rounded-2xl border border-brand/25 bg-brand/[0.05] p-5 transition-colors hover:border-brand/50 sm:flex-row sm:items-center sm:justify-between sm:p-6"
+            >
+              <div>
+                <p className="text-sm font-semibold text-ink-50">
+                  {isPro && status?.subscription ? t("Invite friends to earn extra Pro months") : t("Or invite friends and get Pro free")}
+                </p>
+                <p className="mt-1 text-xs leading-5 text-ink-300">
+                  {isPro && status?.subscription
+                    ? t("Months you earn are saved and start after your subscription ends.")
+                    : t("1 month of Pro for every friend who signs up, verifies their email and solves a first problem.")}
+                </p>
+              </div>
+              <span className="whitespace-nowrap text-sm font-semibold text-brand">
+                {t("Get your invite link")} <span aria-hidden className="inline-block transition-transform group-hover:translate-x-0.5">→</span>
+              </span>
+            </Link>
           )}
           <div className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs text-ink-400">
             <Link href="/faq" className="underline-offset-4 hover:underline">{t("Billing questions")}</Link>

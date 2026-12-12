@@ -83,6 +83,8 @@ export interface BillingStatus {
   planExpiresAt: string | null;
   planCancelRequested: boolean;
   signupGift?: { grantedAt: string; expiresAt: string } | null;
+  /** Invite-reward days waiting for the current paid subscription to end. */
+  referralBankedDays?: number;
   // Non-null while the user can still self-serve a full refund of their first credit-card charge
   // (see POST /billing/refund/request) — null once used, expired, or never applicable (no credit
   // subscription on file). Replaces the old free-trial mechanism.

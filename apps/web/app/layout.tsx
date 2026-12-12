@@ -12,6 +12,8 @@ import PromoBanner from "@/components/PromoBanner";
 import ActiveExamBanner from "@/components/ActiveExamBanner";
 import ProfileSetupGate from "@/components/ProfileSetupGate";
 import PendingDeletionGate from "@/components/PendingDeletionGate";
+import ReferralCapture from "@/components/ReferralCapture";
+import ReferralRewardToast from "@/components/ReferralRewardToast";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 import { jsonLdScript } from "@/lib/jsonLd";
 
@@ -115,6 +117,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <NavBar />
           <ProfileSetupGate />
           <PendingDeletionGate />
+          <ReferralCapture />
+          <ReferralRewardToast />
           <main id="main-content" tabIndex={-1} className="mx-auto min-h-[calc(100vh-56px)] max-w-[1400px] px-4 py-6 sm:px-6">{children}</main>
           <Footer />
         </Providers>

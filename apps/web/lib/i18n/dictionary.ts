@@ -6,6 +6,7 @@ import { batch5Dictionary } from "./dict/batch5";
 import { problemStatsDictionary } from "./dict/problemStats";
 import { submissionFeedDictionary } from "./dict/submissionFeed";
 import { billingLaunchDictionary } from "./dict/billingLaunch";
+import { referralsDictionary } from "./dict/referrals";
 
 /**
  * A handful of English strings turned out to be used in more than one place with genuinely
@@ -199,6 +200,7 @@ export const dictionary: Record<string, string> = {
   ...billingLaunchDictionary,
   ...problemStatsDictionary,
   ...submissionFeedDictionary,
+  ...referralsDictionary,
 
   // --- conflict resolutions (must stay last so they win) ---
   "This problem uses a special comparison. Submit to check the result.": "這題會檢查數值誤差或答案是否符合題意，請正式提交以取得判定。",

@@ -281,7 +281,10 @@ export default function SubmissionPanel({
                   <Link href="/upgrade" className="underline hover:text-brand">
                     {t("upgrade to Pro")}
                   </Link>{" "}
-                  {t("for unlimited.")}
+                  {t("for unlimited.")}{" "}
+                  <Link href="/invite" className="underline hover:text-brand">
+                    {t("Or invite a friend for free Pro")}
+                  </Link>
                 </span>
               ) : (
                 <>
