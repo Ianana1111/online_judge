@@ -166,6 +166,7 @@ export class ProblemsService {
         solvedByMe: solvedSet.has(p.id),
         cpeAppearances: isPro ? (cpeAppearancesById.get(p.id) ?? 0) : null,
         gpeAppearances: isPro ? (gpeAppearancesById.get(p.id) ?? 0) : null,
+        updatedAt: p.updatedAt.toISOString(),
       })),
       total,
       page,

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
-import { serverFetch, serverFetchAuthedDetailed } from "@/lib/serverApi";
+import { serverFetch, serverFetchAuthedDetailed, serverFetchDetailed } from "@/lib/serverApi";
 import { SITE_URL } from "@/lib/site";
 import { jsonLdScript } from "@/lib/jsonLd";
 import { previewText } from "@/lib/textPreview";
@@ -47,7 +48,14 @@ export default async function ProblemPage({
   // solvedByMe and Pro-gated fields (cpeAppearances) depend on who's asking — plain serverFetch
   // never forwarded the session cookie, so every visitor (Pro or not, solved or not) got the
   // same anonymous response.
-  const result = await serverFetchAuthedDetailed<ProblemDetail>(`/problems/${slug}`);
+  // Without an access token the API answers exactly as it does for an anonymous caller, so those
+  // visitors (including search crawlers) can share the 15s-cached public response that
+  // generateMetadata already fetched, instead of a fresh uncached API round-trip per request.
+  // A refresh_token alone doesn't help here: server components can't refresh the session.
+  const signedIn = (await cookies()).has("access_token");
+  const result = signedIn
+    ? await serverFetchAuthedDetailed<ProblemDetail>(`/problems/${slug}`)
+    : await serverFetchDetailed<ProblemDetail>(`/problems/${slug}`);
   // A real 404 (the slug genuinely doesn't exist) is the only case that should render as "this
   // page doesn't exist" — any other failure (the API 5xx-ing, a cold-starting container's 502, a
   // dropped connection) previously collapsed to the same `null` and hit the same notFound(), so a

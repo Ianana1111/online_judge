@@ -17,6 +17,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     title,
     description,
     alternates: { canonical: url },
+    // Thin page (a timer plus links to problems that are indexed on their own); keep it out of the
+    // index but let crawlers follow the problem links. Also left out of the sitemap.
+    robots: { index: false, follow: true },
     openGraph: { type: "website", title, description, url },
     twitter: { card: "summary_large_image", title, description },
   };

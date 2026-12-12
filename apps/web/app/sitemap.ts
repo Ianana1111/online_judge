@@ -2,7 +2,7 @@ import type { CommunityPage } from "@/lib/community";
 import type { MetadataRoute } from "next";
 import { serverFetchDetailed } from "@/lib/serverApi";
 import { SITE_URL } from "@/lib/site";
-import type { ProblemListResponse, CollectionListItem, ContestListItem } from "@/lib/types";
+import type { ProblemListResponse, CollectionListItem } from "@/lib/types";
 type SitemapPost = { id: string; createdAt: string; updatedAt: string };
 
 // A build can run while the API is temporarily unavailable. Generate this on request so an
@@ -27,16 +27,17 @@ const STATIC_ROUTES: { path: string; changeFrequency: MetadataRoute.Sitemap[numb
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // A transient API failure still yields static routes, and the next crawler request retries.
   // These list endpoints normally return 200; log failures so a partial response is visible.
-  const [problemsResult, collectionsResult, contestsResult, postsResult] = await Promise.all([
+  // Individual contest pages are left out on purpose: each is only a timer and a list of problem
+  // links (the problems themselves are already listed), so they would spend crawl budget on thin
+  // pages. They are marked noindex too; /contests itself stays in STATIC_ROUTES.
+  const [problemsResult, collectionsResult, postsResult] = await Promise.all([
     serverFetchDetailed<ProblemListResponse>("/problems?pageSize=1000"),
     serverFetchDetailed<CollectionListItem[]>("/collections"),
-    serverFetchDetailed<ContestListItem[]>("/contests"),
     serverFetchDetailed<CommunityPage<SitemapPost>>("/posts/sitemap"),
   ]);
   for (const [name, result] of [
     ["problems", problemsResult],
     ["collections", collectionsResult],
-    ["contests", contestsResult],
     ["posts", postsResult],
   ] as const) {
     if (!result.ok) console.error(`sitemap: failed to fetch ${name} — falling back to static routes only for this entry`);
@@ -49,18 +50,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }));
 
   const problemEntries: MetadataRoute.Sitemap = problemsResult.ok
-    ? problemsResult.data.items.map((p) => ({ url: `${SITE_URL}/problems/${p.slug}`, changeFrequency: "monthly" as const, priority: 0.6 }))
+    ? problemsResult.data.items.map((p) => ({
+        url: `${SITE_URL}/problems/${p.slug}`,
+        // Older API deployments don't send updatedAt; omit lastmod rather than invent one.
+        lastModified: p.updatedAt && Number.isFinite(Date.parse(p.updatedAt)) ? new Date(p.updatedAt) : undefined,
+        changeFrequency: "monthly" as const,
+        priority: 0.6,
+      }))
     : [];
 
   const collectionEntries: MetadataRoute.Sitemap = collectionsResult.ok
     ? collectionsResult.data.map((c) => ({ url: `${SITE_URL}/collections/${c.slug}`, changeFrequency: "weekly" as const, priority: 0.6 }))
     : [];
 
-  const contestEntries: MetadataRoute.Sitemap = contestsResult.ok
-    ? contestsResult.data.map((c) => ({ url: `${SITE_URL}/contests/${c.id}`, changeFrequency: "monthly" as const, priority: 0.6 }))
-    : [];
-
-  const entries = [...staticEntries, ...problemEntries, ...collectionEntries, ...contestEntries];
+  const entries = [...staticEntries, ...problemEntries, ...collectionEntries];
   const seen = new Set<string>();
   const cursors = new Set<string>();
   let current = postsResult;

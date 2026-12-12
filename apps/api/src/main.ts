@@ -5,7 +5,7 @@ import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import cookieParser from "cookie-parser";
-import { json, raw, urlencoded } from "express";
+import { json, raw, urlencoded, type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
 import { assertRuntimeConfig } from "./common/runtime-config";
 import { stripeConfig } from "./billing/stripe.config";
@@ -49,6 +49,14 @@ async function bootstrap() {
     }),
   );
   app.use(cookieParser());
+  // The API serves JSON, never pages: keep search engines from crawling or indexing it at all.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    next();
+  });
+  app.getHttpAdapter().get("/robots.txt", (_req: Request, res: Response) => {
+    res.type("text/plain").send("User-agent: *\nDisallow: /\n");
+  });
   // WEB_ORIGIN may list several allowed origins (comma-separated) — e.g. the custom domain plus the
   // *.vercel.app fallback — since credentialed CORS must echo back the exact requesting origin, not
   // a wildcard. Anything not on the list is simply not given CORS headers (browser blocks it).

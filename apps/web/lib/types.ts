@@ -123,6 +123,9 @@ export interface ProblemRow {
   // Both are always sent together so ProblemFilterTable's CPE/GPE toggle is instant.
   cpeAppearances: number | null;
   gpeAppearances: number | null;
+  // When the problem itself was last edited (ISO string). Used for the sitemap's lastmod.
+  // Optional because an older API deployment may not send it yet.
+  updatedAt?: string;
 }
 
 export type ProblemListItem = ProblemRow;
