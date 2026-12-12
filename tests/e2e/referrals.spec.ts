@@ -15,7 +15,7 @@ async function expectAccessible(page: Page, label: string) {
   expect.soft(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 2), `${label}: no horizontal overflow`).toBe(false);
 }
 
-test("an invite link turns a friend's signup, verification and first AC into a month of Pro", async ({ browser, page }, info) => {
+test("an invite link turns a friend's signup, verification and first AC into a month of Pro for both of them", async ({ browser, page }, info) => {
   test.setTimeout(300_000);
   const dbUrl = new URL(process.env.DATABASE_URL ?? "invalid:");
   if (dbUrl.hostname !== "127.0.0.1" || dbUrl.port !== "55432" || dbUrl.pathname !== "/oj_test") throw new Error("Disposable test database required");
@@ -37,7 +37,7 @@ test("an invite link turns a friend's signup, verification and first AC into a m
     await page.addInitScript(() => { localStorage.setItem("locale", "zh-TW"); });
     expect((await page.context().request.post(`${API}/auth/login`, { data: { handle: inviter.handle, password } })).ok()).toBe(true);
     await page.goto("/invite");
-    await expect(page.getByRole("heading", { name: "邀請好友，免費獲得 Pro" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "邀請好友，你們都能獲得 Pro" })).toBeVisible();
     await expect(page.getByText("還沒有朋友透過你的連結加入")).toBeVisible();
     const linkInput = page.getByRole("textbox", { name: "邀請連結" });
     await expect(linkInput).toHaveValue(/\/i\/[23456789A-HJKMNP-Z]{8}$/);
@@ -56,7 +56,9 @@ test("an invite link turns a friend's signup, verification and first AC into a m
     await b.addInitScript(() => { localStorage.setItem("locale", "zh-TW"); });
     await b.goto(new URL(copied).pathname);
     await expect(b.getByRole("heading", { name: `${inviter.handle} 邀請你一起在 judge. 練程式` })).toBeVisible();
-    await expect(b.locator('meta[property="og:title"]')).toHaveAttribute("content", `${inviter.handle} 邀請你一起在 judge. 練程式`);
+    await expect(b.locator('meta[property="og:title"]')).toHaveAttribute("content", `${inviter.handle} 邀請你加入 judge.，送你 1 個月 Pro`);
+    await expect(b.getByText("現在加入，免費送你 1 個月 Pro")).toBeVisible();
+    await expect(b.getByRole("link", { name: "接受邀請，領取 1 個月 Pro" })).toBeVisible();
     await expect(b.locator('meta[property="og:image"]')).toHaveAttribute("content", /\/i\/[A-Z0-9]{8}\/opengraph-image/);
     await expectAccessible(b, "invite landing");
     await b.screenshot({ path: info.outputPath("02-invite-landing.png"), fullPage: true });
@@ -64,6 +66,7 @@ test("an invite link turns a friend's signup, verification and first AC into a m
     await expect(b).toHaveURL(/\/problems/);
     await b.goto("/register");
     await expect(b.getByText(`${inviter.handle} 邀請你加入 judge.`)).toBeVisible();
+    await expect(b.getByText("你的歡迎禮：1 個月 Pro")).toBeVisible();
     await expectAccessible(b, "register with invite");
     await b.screenshot({ path: info.outputPath("03-register-invited.png"), fullPage: true });
     const friendHandle = `friend_${suffix}`;
@@ -97,22 +100,40 @@ test("an invite link turns a friend's signup, verification and first AC into a m
       headers: { "x-internal-token": INTERNAL_TOKEN }, data: { submissionId: submission.id, status: "AC", judgedOn: "SELF", timeMs: 3, memoryKb: 1024 },
     });
     expect(judged.ok()).toBe(true);
+
+    // B: the welcome month arrives at the same moment, with its own toast and status card.
+    await b.goto("/problems");
+    const welcome = b.getByRole("status").filter({ hasText: "歡迎禮：送你 1 個月 Pro" });
+    await expect(welcome).toBeVisible();
+    await expect(welcome).toContainText(`感謝你透過 ${inviter.handle} 的邀請加入，你們各獲得了 1 個月 Pro。`);
+    await expect(welcome).toContainText("Pro 可使用至");
+    await expectAccessible(b, "welcome toast");
+    await b.screenshot({ path: info.outputPath("04-welcome-toast.png"), fullPage: true });
+    await welcome.getByRole("link", { name: "也邀請你的朋友 →" }).press("Enter");
+    await expect(b).toHaveURL(/\/invite$/);
+    await expect(b.getByRole("heading", { name: `${inviter.handle} 邀請你加入，送你 1 個月 Pro` })).toBeVisible();
+    await expect(b.getByText("已領取，已加進你的 Pro 使用期限。")).toBeVisible();
+    await expect(b.getByText(/Pro · 可使用至/)).toBeVisible();
+    const welcomed = await db.user.findUniqueOrThrow({ where: { id: invitee.id } });
+    expect(welcomed.plan).toBe("PRO");
+    expect(Math.abs(+welcomed.planExpiresAt - (Date.now() + 30 * 86_400_000))).toBeLessThan(10 * 60_000);
     await friend.close();
 
     // A: the reward toast appears on the next visit, then the invite page shows Pro.
     await page.goto("/problems");
     const toast = page.getByRole("status").filter({ hasText: "邀請成功！" });
     await expect(toast).toBeVisible();
-    await expect(toast).toContainText("你獲得了 1 個月 Pro");
+    await expect(toast).toContainText("你透過邀請獲得了 1 個月 Pro");
     await expectAccessible(page, "reward toast");
     await shot("04-reward-toast");
     // Keyboard activation: also proves the toast is reachable without a pointer (and is not blocked by
     // the Next.js dev badge that sits in the same corner on phones).
     await toast.getByRole("link", { name: "查看邀請進度 →" }).press("Enter");
     await expect(page).toHaveURL(/\/invite$/);
-    await expect(page.getByText("已獲得 1 個月 Pro", { exact: true })).toBeVisible();
+    await expect(page.getByText("你們各獲得 1 個月 Pro", { exact: true })).toBeVisible();
     await expect(page.getByText(/Pro · 可使用至/)).toBeVisible();
-    await expect(page.getByText("1 / 12")).toBeVisible();
+    await expect(page.getByText("1 / 3")).toBeVisible();
+    await expect(page.getByText("再成功邀請 2 位朋友，你還能獲得 Pro。")).toBeVisible();
     await expectAccessible(page, "invite page (rewarded)");
     await shot("05-invite-rewarded");
     const rewarded = await db.user.findUniqueOrThrow({ where: { id: inviter.id } });

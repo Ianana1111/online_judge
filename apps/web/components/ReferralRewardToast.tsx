@@ -32,9 +32,10 @@ export default function ReferralRewardToast() {
 
   // The account menu reads the plan from the session snapshot; bring it up to date now that Pro
   // has been added, instead of waiting for the next login.
+  const applied = !!announcement && (!!(announcement.invitee && !announcement.invitee.banked) || !!(announcement.inviter && !announcement.inviter.banked));
   useEffect(() => {
-    if (user && announcement && !announcement.banked && announcement.planExpiresAt && user.plan !== "PRO") patchUser(user.id, { plan: "PRO" });
-  }, [user, announcement, patchUser]);
+    if (user && applied && announcement?.planExpiresAt && user.plan !== "PRO") patchUser(user.id, { plan: "PRO" });
+  }, [user, applied, announcement, patchUser]);
 
   // The invite page shows the same news in place, and the upgrade flow stays distraction-free.
   if (!user || !announcement || pathname?.startsWith("/invite") || pathname?.startsWith("/upgrade")) return null;
@@ -44,10 +45,27 @@ export default function ReferralRewardToast() {
     void apiFetch("/referrals/announcement/ack", { method: "POST" }).catch(() => undefined);
   }
 
-  const months = Math.max(1, Math.round(announcement.days / 30));
   const until = announcement.planExpiresAt
     ? new Date(announcement.planExpiresAt).toLocaleDateString(locale, { timeZone: "Asia/Taipei", year: "numeric", month: "numeric", day: "numeric" })
     : null;
+  const { invitee, inviter } = announcement;
+  const months = (days: number) => Math.max(1, Math.round(days / 30));
+  const lines: string[] = [];
+  if (invitee) {
+    lines.push(invitee.inviterHandle
+      ? t("Thanks for joining with {name}'s invite. You both got 1 month of Pro.", { name: invitee.inviterHandle })
+      : t("Thanks for joining with a friend's invite. You got 1 month of Pro."));
+  }
+  if (inviter) {
+    lines.push(inviter.banked
+      ? t("{months} month(s) of Pro from your invites are saved. They start after your paid subscription ends.", { months: months(inviter.days) })
+      : t("You earned {months} month(s) of Pro from your invites.", { months: months(inviter.days) }));
+  }
+  if (invitee?.banked) lines.push(t("Your welcome month is saved and starts after your paid subscription ends."));
+  if (until && applied) lines.push(t("Pro is active until {date}.", { date: until }));
+  const title = invitee
+    ? t("Welcome gift: 1 month of Pro")
+    : inviter && inviter.count > 1 ? t("{count} invites completed!", { count: inviter.count }) : t("Your invite worked!");
 
   return (
     <div className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex justify-center sm:inset-x-auto sm:bottom-5 sm:right-5 sm:justify-end">
@@ -62,17 +80,11 @@ export default function ReferralRewardToast() {
           </span>
           <div className="min-w-0 flex-1">
             <h2 id="referral-toast-title" className="text-sm font-semibold text-ink-50">
-              {announcement.count > 1 ? t("{count} invites completed!", { count: announcement.count }) : t("Your invite worked!")}
+              {title}
             </h2>
-            <p className="mt-1 text-xs leading-5 text-ink-300">
-              {announcement.banked
-                ? t("{months} month(s) of Pro saved. They start after your paid subscription ends.", { months })
-                : until
-                  ? t("You earned {months} month(s) of Pro, now active until {date}.", { months, date: until })
-                  : t("You earned {months} month(s) of Pro.", { months })}
-            </p>
+            <p className="mt-1 text-xs leading-5 text-ink-300">{lines.join(" ")}</p>
             <Link href="/invite" onClick={dismiss} className="mt-2 inline-block text-xs font-semibold text-brand underline-offset-4 hover:underline">
-              {t("See invite progress →")}
+              {invitee && !inviter ? t("Invite your own friends →") : t("See invite progress →")}
             </Link>
           </div>
           <button type="button" onClick={dismiss} aria-label={t("Dismiss")} className="-mr-1 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded text-ink-400 hover:bg-ink-800 hover:text-ink-50">

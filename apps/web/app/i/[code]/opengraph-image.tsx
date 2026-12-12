@@ -28,7 +28,10 @@ export default async function InviteOpengraphImage({ params }: { params: Promise
         <div style={{ display: "flex", marginTop: 12, fontSize: 64, fontWeight: 700, color: "#f5f2ea", maxWidth: 1000 }}>
           {inviter ? `${inviter.handle} 邀請你一起練程式` : "一起來練程式"}
         </div>
-        <div style={{ display: "flex", marginTop: 24, fontSize: 32, color: "#9ba3af" }}>CPE / GPE / UVa 線上評測 · 免費註冊</div>
+        <div style={{ display: "flex", marginTop: 28, alignSelf: "flex-start", padding: "14px 28px", borderRadius: 999, background: "#e8a33d", color: "#12161d", fontSize: 40, fontWeight: 700 }}>
+          {inviter ? "加入就送你 1 個月 Pro" : "免費註冊"}
+        </div>
+        <div style={{ display: "flex", marginTop: 24, fontSize: 30, color: "#9ba3af" }}>CPE / GPE / UVa 線上評測 · 虛擬模考 · 繁中詳解</div>
       </div>
     ),
     { ...size },

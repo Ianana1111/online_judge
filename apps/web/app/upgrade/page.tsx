@@ -12,7 +12,7 @@ import { useBillingPlans } from "@/lib/useBillingPlans";
 import { LaunchOffer, LaunchPriceLocked, PricingUnavailable } from "@/components/LaunchOffer";
 import { useT } from "@/lib/i18n/LocaleContext";
 import { useFocusTrap } from "@/lib/useFocusTrap";
-import { FREE_RUN_QUOTA, type BillingPeriod } from "@oj/shared";
+import { FREE_RUN_QUOTA, REFERRAL_LIFETIME_CAP, type BillingPeriod } from "@oj/shared";
 import { BillingPeriodPicker, BillingPriceDetails } from "@/components/BillingPeriodPicker";
 import pricingStyles from "@/components/PricingDesign.module.css";
 
@@ -477,8 +477,8 @@ export default function UpgradePlanPage() {
                 </p>
                 <p className="mt-1 text-xs leading-5 text-ink-300">
                   {isPro && status?.subscription
-                    ? t("Months you earn are saved and start after your subscription ends.")
-                    : t("1 month of Pro for every friend who signs up, verifies their email and solves a first problem.")}
+                    ? t("Your friend gets 1 month of Pro; yours is saved and starts after your subscription ends (up to {lifetime} months).", { lifetime: REFERRAL_LIFETIME_CAP })
+                    : t("When a friend signs up, verifies their email and solves a first problem, you both get 1 month of Pro (up to {lifetime} months for you).", { lifetime: REFERRAL_LIFETIME_CAP })}
                 </p>
               </div>
               <span className="whitespace-nowrap text-sm font-semibold text-brand">

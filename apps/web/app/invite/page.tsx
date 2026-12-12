@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { REFERRAL_LIFETIME_CAP, REFERRAL_MONTHLY_CAP, type ReferralAnnouncement, type ReferralOverview, type ReferralStage } from "@oj/shared";
+import { REFERRAL_LIFETIME_CAP, type ReferralAnnouncement, type ReferralOverview, type ReferralStage, type ReferralWelcome } from "@oj/shared";
 import { apiFetch } from "@/lib/api";
 import { inviteUrl } from "@/lib/referral";
 import { useAuthStore } from "@/store/auth";
@@ -15,9 +15,10 @@ import { REFERRAL_ANNOUNCEMENT_KEY } from "@/components/ReferralRewardToast";
 const STAGE_STYLE: Record<ReferralStage, { label: string; hint: string; tone: string }> = {
   VERIFY_EMAIL: { label: "Waiting for email verification", hint: "Your friend needs to verify their email.", tone: "border-ink-700 bg-ink-800/60 text-ink-300" },
   FIRST_AC: { label: "Waiting for a first AC", hint: "Verified. One accepted solution to go.", tone: "border-ink-700 bg-ink-800/60 text-ink-300" },
-  QUEUED: { label: "Done, queued for next month", hint: "This month's reward slots are used; it will be added automatically.", tone: "border-brand/30 bg-brand/10 text-brand" },
-  REWARDED: { label: "1 month of Pro earned", hint: "Added to your Pro time.", tone: "border-verdict-ac/30 bg-verdict-ac/10 text-verdict-ac" },
-  BANKED: { label: "Saved for later", hint: "Starts after your paid subscription ends.", tone: "border-brand/30 bg-brand/10 text-brand" },
+  PROCESSING: { label: "Done, adding Pro", hint: "Both of your months are being added. Refresh in a moment.", tone: "border-brand/30 bg-brand/10 text-brand" },
+  REWARDED: { label: "You both got 1 month of Pro", hint: "Added to your Pro time.", tone: "border-verdict-ac/30 bg-verdict-ac/10 text-verdict-ac" },
+  BANKED: { label: "Your month is saved", hint: "Starts after your paid subscription ends.", tone: "border-brand/30 bg-brand/10 text-brand" },
+  CAP_REACHED: { label: "Joined, got their own Pro", hint: "You had already earned the maximum, so this one adds nothing for you.", tone: "border-ink-700 bg-ink-800/60 text-ink-200" },
   NOT_ELIGIBLE: { label: "Not eligible", hint: "This signup does not meet the invite rules.", tone: "border-ink-700 bg-transparent text-ink-400" },
   REVOKED: { label: "Revoked", hint: "Removed after review.", tone: "border-verdict-wa/30 bg-verdict-wa/10 text-verdict-wa" },
 };
@@ -56,7 +57,7 @@ function InviteLinkCard({ code }: { code: string }) {
     return () => clearTimeout(timer);
   }, [copy]);
 
-  const message = t("I'm practising CPE / GPE on judge. — join me! Sign up with my link:");
+  const message = t("I'm practising CPE / GPE on judge. Sign up with my link and we both get 1 month of Pro:");
 
   async function onCopy() {
     try {
@@ -131,7 +132,7 @@ function Steps() {
   const steps = [
     { title: t("Share your link"), body: t("Send it to friends, classmates or your study group.") },
     { title: t("Friend signs up and verifies"), body: t("A new account, with email or Google, and a verified email.") },
-    { title: t("Friend solves a first problem"), body: t("Once they get their first AC, you get 1 month of Pro.") },
+    { title: t("Friend solves a first problem"), body: t("At their first AC, you both get 1 month of Pro.") },
   ];
   return (
     <ol className="grid gap-3 sm:grid-cols-3">
@@ -151,11 +152,11 @@ function Steps() {
 function Rules() {
   const t = useT();
   const rules = [
-    t("Each successful invite adds 1 month (30 days) of Pro to your account, starting from today or from the end of your current Pro, whichever is later."),
-    t("Up to {monthly} months per calendar month and {lifetime} months in total. Extra completed invites wait and are added automatically next month.", { monthly: REFERRAL_MONTHLY_CAP, lifetime: REFERRAL_LIFETIME_CAP }),
-    t("Only brand-new accounts count. Existing accounts, your own other accounts, and the same mailbox again (including Gmail dot and + variations) do not."),
+    t("Each successful invite gives your friend and you 1 month (30 days) of Pro each, starting from today or from the end of your current Pro, whichever is later."),
+    t("You can earn up to {lifetime} months from invites. Friends who join after that still get their own month of Pro; you just don't earn more.", { lifetime: REFERRAL_LIFETIME_CAP }),
+    t("Only brand-new accounts count. Existing accounts, your own other accounts, and the same mailbox again (including Gmail dot and + variations) do not, for either side."),
     t("Your friend's account is linked to you once, when it is created, and cannot be changed later."),
-    t("If you pay for a subscription, earned months are saved and start after your paid period ends. Your card is never charged differently."),
+    t("Anyone paying for a subscription (you or your friend) has their month saved; it starts after the paid period ends. Cards are never charged differently."),
     t("Invite Pro is free: no card needed, and it simply ends when the time runs out — no automatic charge."),
     t("Rewards obtained by fake or duplicate accounts may be revoked."),
   ];
@@ -194,7 +195,7 @@ function Progress({ data }: { data: ReferralOverview }) {
       <h2 id="invite-progress-title" className="text-sm font-semibold text-ink-100">{t("Your progress")}</h2>
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
         <Stat label={t("Signed up")} value={data.counts.registered} />
-        <Stat label={t("In progress")} value={data.counts.inProgress + data.counts.queued} note={data.counts.queued ? t("{count} queued for next month", { count: data.counts.queued }) : undefined} />
+        <Stat label={t("In progress")} value={data.counts.inProgress} />
         <Stat label={t("Pro earned")} value={data.caps.lifetimeUsed} unit={t("months")} />
       </div>
       <div className="oj-card space-y-4 p-5">
@@ -214,11 +215,14 @@ function Progress({ data }: { data: ReferralOverview }) {
           >
             <div className="h-full rounded-full bg-brand transition-[width]" style={{ width: `${Math.min(100, (data.caps.lifetimeUsed / data.caps.lifetime) * 100)}%` }} />
           </div>
-          <p className="mt-1.5 text-[11px] text-ink-400">
+          <p className="mt-1.5 text-[11px] leading-4 text-ink-400">
             {monthsLeft > 0
-              ? t("{left} more months available · {used}/{monthly} this month", { left: monthsLeft, used: data.caps.monthlyUsed, monthly: data.caps.monthly })
-              : t("You've reached the {lifetime}-month maximum. Thank you for sharing judge.!", { lifetime: data.caps.lifetime })}
+              ? t("{left} more successful invites can earn you Pro.", { left: monthsLeft })
+              : t("You've earned the {lifetime}-month maximum. Friends who join from now on still get their own month of Pro, so keep sharing!", { lifetime: data.caps.lifetime })}
           </p>
+          {data.counts.overCap > 0 && (
+            <p className="mt-1 text-[11px] leading-4 text-ink-400">{t("{count} friends joined after the maximum and got their own Pro.", { count: data.counts.overCap })}</p>
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-700/70 pt-4">
           <div>
@@ -282,6 +286,48 @@ function InviteeList({ data }: { data: ReferralOverview }) {
   );
 }
 
+const WELCOME_TEXT: Record<ReferralWelcome["stage"], string> = {
+  VERIFY_EMAIL: "Verify your email and solve your first problem to get it.",
+  FIRST_AC: "Email verified. Solve your first problem to get it.",
+  PROCESSING: "Done! Your month of Pro is being added.",
+  REWARDED: "Received. It was added to your Pro time.",
+  BANKED: "Received and saved. It starts after your paid subscription ends.",
+  NOT_ELIGIBLE: "This account doesn't qualify for the welcome month (for example, the mailbox was used before).",
+  REVOKED: "This welcome month was removed after review.",
+};
+
+/** The other side of the invite: this user joined through someone's link. */
+function WelcomeCard({ welcome }: { welcome: ReferralWelcome }) {
+  const t = useT();
+  const done = welcome.stage === "REWARDED" || welcome.stage === "BANKED";
+  const todo = welcome.stage === "VERIFY_EMAIL" || welcome.stage === "FIRST_AC";
+  return (
+    <section aria-labelledby="welcome-title" className={`flex items-start gap-3 rounded-xl border p-4 ${done ? "border-verdict-ac/30 bg-verdict-ac/10" : todo ? "border-brand/40 bg-brand/10" : "border-ink-700 bg-ink-900/40"}`}>
+      {done ? <CheckCircleIcon className="mt-0.5 h-5 w-5 shrink-0 text-verdict-ac" /> : <SparklesIcon className="mt-0.5 h-5 w-5 shrink-0 text-brand" />}
+      <div className="min-w-0 flex-1">
+        <h2 id="welcome-title" className="text-sm font-semibold text-ink-50">
+          {welcome.inviterHandle ? t("Your welcome gift from {name}'s invite: 1 month of Pro", { name: welcome.inviterHandle }) : t("Your welcome gift: 1 month of Pro")}
+        </h2>
+        <p className="mt-1 text-xs leading-5 text-ink-300">{t(WELCOME_TEXT[welcome.stage])}</p>
+        {todo && (
+          <Link href={welcome.stage === "VERIFY_EMAIL" ? "/settings?section=security" : "/problems"} className="mt-2 inline-block text-xs font-semibold text-brand underline-offset-4 hover:underline">
+            {welcome.stage === "VERIFY_EMAIL" ? t("Verify my email →") : t("Pick a problem →")}
+          </Link>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function freshText(t: ReturnType<typeof useT>, fresh: ReferralAnnouncement): string {
+  const parts: string[] = [];
+  if (fresh.invitee) parts.push(fresh.invitee.banked ? t("Your welcome month of Pro is saved for after your subscription.") : t("Your welcome month of Pro has been added."));
+  if (fresh.inviter) parts.push(fresh.inviter.banked
+    ? t("New: {days} days of Pro saved from your invites.", { days: fresh.inviter.days })
+    : t("New: {days} days of Pro added from your invites.", { days: fresh.inviter.days }));
+  return parts.join(" ");
+}
+
 function LoadingState() {
   return (
     <div aria-busy="true" aria-live="polite" className="space-y-4">
@@ -317,9 +363,9 @@ export default function InvitePage() {
     <div className="mx-auto max-w-3xl space-y-6 py-4 sm:py-8">
       <header>
         <p className="mb-2 font-mono text-xs tracking-[0.18em] text-brand">INVITE</p>
-        <h1 className="font-display text-2xl font-bold text-ink-50 sm:text-3xl">{t("Invite friends, get Pro free")}</h1>
+        <h1 className="font-display text-2xl font-bold text-ink-50 sm:text-3xl">{t("Invite friends, you both get Pro")}</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-300">
-          {t("For every friend who signs up with your link, verifies their email and solves their first problem, you get 1 month of Pro.")}
+          {t("When a friend signs up with your link, verifies their email and solves their first problem, your friend gets 1 month of Pro, and so do you (up to {lifetime} months).", { lifetime: REFERRAL_LIFETIME_CAP })}
         </p>
       </header>
 
@@ -347,13 +393,10 @@ export default function InvitePage() {
           {fresh && (
             <div role="status" className="flex items-start gap-3 rounded-xl border border-verdict-ac/30 bg-verdict-ac/10 p-4">
               <SparklesIcon className="mt-0.5 h-4 w-4 shrink-0 text-verdict-ac" />
-              <p className="text-sm leading-6 text-ink-100">
-                {fresh.banked
-                  ? t("New: {days} days of Pro saved from your invites.", { days: fresh.days })
-                  : t("New: {days} days of Pro added from your invites.", { days: fresh.days })}
-              </p>
+              <p className="text-sm leading-6 text-ink-100">{freshText(t, fresh)}</p>
             </div>
           )}
+          {data.welcome && <WelcomeCard welcome={data.welcome} />}
           <InviteLinkCard code={data.code} />
           <Steps />
           <Progress data={data} />

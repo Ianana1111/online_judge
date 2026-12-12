@@ -72,8 +72,9 @@ export default function RegisterPage() {
               {t("{handle} invited you to judge.", { handle: invite.inviter.handle })}
             </p>
           </div>
-          <p className="mt-2 text-xs leading-5 text-ink-300">
-            {t("Practising here is free. Once you verify your email and solve your first problem, {handle} gets 1 month of Pro as a thank-you.", { handle: invite.inviter.handle })}
+          <p className="mt-2 text-sm font-semibold leading-5 text-brand">{t("Your welcome gift: 1 month of Pro")}</p>
+          <p className="mt-1 text-xs leading-5 text-ink-300">
+            {t("Verify your email and solve your first problem: you and {handle} each get 1 month of Pro. No card needed.", { handle: invite.inviter.handle })}
           </p>
           <button type="button" onClick={remove} className="mt-2 text-xs text-ink-400 underline underline-offset-4 hover:text-ink-200">
             {t("Not invited by this person? Remove")}

@@ -8,7 +8,7 @@ import { useAuthStore } from "@/store/auth";
 import { useT } from "@/lib/i18n/LocaleContext";
 import Avatar from "@/components/Avatar";
 import { Skeleton } from "@/components/Skeleton";
-import { CheckCircleIcon } from "@/components/icons";
+import { CheckCircleIcon, SparklesIcon } from "@/components/icons";
 
 type Lookup = { state: "loading" } | { state: "found"; inviter: InviterPreview } | { state: "invalid" } | { state: "error" };
 
@@ -55,6 +55,16 @@ export default function InviteLanding({ code }: { code: string | null }) {
               <h1 id="invite-landing-title" className="font-display text-xl font-bold leading-snug text-ink-50 sm:text-2xl">
                 {t("{handle} invited you to practise on judge.", { handle: inviter.handle })}
               </h1>
+              {/* The welcome month is the reason to use this link rather than sign up directly. */}
+              <div className="mt-1 w-full rounded-xl border border-brand/40 bg-brand/15 px-3 py-3 sm:px-4">
+                <p className="flex items-center justify-center gap-1.5 whitespace-nowrap font-display text-base font-bold text-ink-50 sm:gap-2 sm:text-xl">
+                  <SparklesIcon className="h-4 w-4 shrink-0 text-brand sm:h-5 sm:w-5" />
+                  {t("Join now and get 1 month of Pro free")}
+                </p>
+                <p className="mt-1 text-xs leading-5 text-ink-300">
+                  {t("Verify your email and solve your first problem: you and {handle} each get 1 month of Pro. No card needed.", { handle: inviter.handle })}
+                </p>
+              </div>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2">
@@ -92,7 +102,7 @@ export default function InviteLanding({ code }: { code: string | null }) {
           ) : (
             <div className="space-y-3">
               <Link href={registerHref} className="oj-btn-primary flex min-h-12 w-full items-center justify-center text-base font-semibold">
-                {inviter ? t("Accept invite and sign up free") : t("Sign up free")}
+                {inviter ? t("Accept invite and get 1 month of Pro") : t("Sign up free")}
               </Link>
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <Link href="/problems" className="text-ink-300 underline-offset-4 hover:text-brand hover:underline">{t("Browse problems first")}</Link>
@@ -100,7 +110,7 @@ export default function InviteLanding({ code }: { code: string | null }) {
               </div>
               {inviter && (
                 <p className="text-xs leading-5 text-ink-400">
-                  {t("Your invite is remembered on this device for 30 days. After you verify your email and solve your first problem, {handle} gets 1 month of Pro as a thank-you.", { handle: inviter.handle })}
+                  {t("Your invite is remembered on this device for 30 days, so you can look around first. Only new accounts qualify, and each mailbox can receive the welcome month once.")}
                 </p>
               )}
             </div>

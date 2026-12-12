@@ -1,21 +1,29 @@
 /** 邀請好友送 Pro — invite page, invite landing (/i/<code>), register banner, reward toast. */
 export const referralsDictionary: Record<string, string> = {
   // Reward toast
+  "Welcome gift: 1 month of Pro": "歡迎禮：送你 1 個月 Pro",
+  "Thanks for joining with {name}'s invite. You both got 1 month of Pro.": "感謝你透過 {name} 的邀請加入，你們各獲得了 1 個月 Pro。",
+  "Thanks for joining with a friend's invite. You got 1 month of Pro.": "感謝你透過朋友的邀請加入，你獲得了 1 個月 Pro。",
+  "Your welcome month is saved and starts after your paid subscription ends.": "你的這 1 個月已先存著，付費訂閱結束後接續生效。",
   "{count} invites completed!": "{count} 位朋友完成邀請！",
   "Your invite worked!": "邀請成功！",
-  "{months} month(s) of Pro saved. They start after your paid subscription ends.": "已存入 {months} 個月 Pro，會在付費訂閱結束後接續生效。",
-  "You earned {months} month(s) of Pro, now active until {date}.": "你獲得了 {months} 個月 Pro，可使用至 {date}。",
-  "You earned {months} month(s) of Pro.": "你獲得了 {months} 個月 Pro。",
+  "{months} month(s) of Pro from your invites are saved. They start after your paid subscription ends.": "邀請獲得的 {months} 個月 Pro 已存入，會在付費訂閱結束後接續生效。",
+  "You earned {months} month(s) of Pro from your invites.": "你透過邀請獲得了 {months} 個月 Pro，你的朋友也各獲得了 1 個月。",
+  "Pro is active until {date}.": "Pro 可使用至 {date}。",
   "See invite progress →": "查看邀請進度 →",
+  "Invite your own friends →": "也邀請你的朋友 →",
 
   // Invite page
-  "Invite friends, get Pro free": "邀請好友，免費獲得 Pro",
-  "For every friend who signs up with your link, verifies their email and solves their first problem, you get 1 month of Pro.": "每位朋友透過你的連結註冊、驗證信箱並解出第一題，你就獲得 1 個月 Pro。",
+  "Invite friends, you both get Pro": "邀請好友，你們都能獲得 Pro",
+  "When a friend signs up with your link, verifies their email and solves their first problem, your friend gets 1 month of Pro, and so do you (up to {lifetime} months).":
+    "朋友透過你的連結註冊、驗證信箱並解出第一題後，朋友獲得 1 個月 Pro，你也獲得 1 個月（最多 {lifetime} 個月）。",
   "Log in to get your link": "登入取得專屬連結",
   "New here? Create a free account": "還沒有帳號？免費註冊",
   "Couldn't load your invite link. Please try again.": "無法載入邀請連結，請稍後再試。",
   "New: {days} days of Pro saved from your invites.": "新獎勵：邀請好友存入了 {days} 天 Pro。",
   "New: {days} days of Pro added from your invites.": "新獎勵：邀請好友為你增加了 {days} 天 Pro！",
+  "Your welcome month of Pro has been added.": "你的歡迎禮 1 個月 Pro 已生效！",
+  "Your welcome month of Pro is saved for after your subscription.": "你的歡迎禮 1 個月 Pro 已存入，訂閱結束後接續生效。",
   "Your invite link": "你的專屬邀請連結",
   "This link is yours for good. Share it as often as you like.": "這個連結永久有效，想分享幾次都可以。",
   "Invite link": "邀請連結",
@@ -26,35 +34,36 @@ export const referralsDictionary: Record<string, string> = {
   "Share on LINE": "分享到 LINE",
   "(opens in a new tab)": "（另開新分頁）",
   "Invite code": "邀請碼",
-  "I'm practising CPE / GPE on judge. — join me! Sign up with my link:": "我在 judge. 練 CPE / GPE，一起來刷題吧！用我的連結註冊：",
+  "I'm practising CPE / GPE on judge. Sign up with my link and we both get 1 month of Pro:": "我在 judge. 練 CPE / GPE，用我的連結註冊，我們都能獲得 1 個月 Pro：",
   "Join me on judge.": "一起來 judge. 練程式",
   "Share your link": "分享連結",
   "Send it to friends, classmates or your study group.": "傳給朋友、同學或讀書會群組。",
   "Friend signs up and verifies": "朋友註冊並驗證信箱",
   "A new account, with email or Google, and a verified email.": "用 Email 或 Google 建立新帳號，並完成信箱驗證。",
   "Friend solves a first problem": "朋友解出第一題",
-  "Once they get their first AC, you get 1 month of Pro.": "朋友第一次 AC 後，你就獲得 1 個月 Pro。",
+  "At their first AC, you both get 1 month of Pro.": "朋友第一次 AC 時，你們各獲得 1 個月 Pro。",
   "Full rules": "完整規則",
-  "Each successful invite adds 1 month (30 days) of Pro to your account, starting from today or from the end of your current Pro, whichever is later.":
-    "每成功邀請 1 位朋友，你的帳號就增加 1 個月（30 天）Pro，從今天或目前 Pro 到期日（取較晚者）開始計算。",
-  "Up to {monthly} months per calendar month and {lifetime} months in total. Extra completed invites wait and are added automatically next month.":
-    "每個月（台灣時間）最多獲得 {monthly} 個月，累計最多 {lifetime} 個月。超過當月上限的邀請會保留，下個月自動發放。",
-  "Only brand-new accounts count. Existing accounts, your own other accounts, and the same mailbox again (including Gmail dot and + variations) do not.":
-    "只有全新註冊的帳號才算。既有帳號、你自己的其他帳號，或重複使用同一個信箱（包含 Gmail 加點或 + 別名）都不計入。",
+  "Each successful invite gives your friend and you 1 month (30 days) of Pro each, starting from today or from the end of your current Pro, whichever is later.":
+    "每成功邀請 1 位朋友，朋友和你各獲得 1 個月（30 天）Pro，從今天或目前 Pro 到期日（取較晚者）開始計算。",
+  "You can earn up to {lifetime} months from invites. Friends who join after that still get their own month of Pro; you just don't earn more.":
+    "你最多可以透過邀請獲得 {lifetime} 個月。之後加入的朋友仍會獲得他們的 1 個月 Pro，只是你不會再增加。",
+  "Only brand-new accounts count. Existing accounts, your own other accounts, and the same mailbox again (including Gmail dot and + variations) do not, for either side.":
+    "只有全新註冊的帳號才算。既有帳號、你自己的其他帳號，或重複使用同一個信箱（包含 Gmail 加點或 + 別名），雙方都不會獲得獎勵。",
   "Your friend's account is linked to you once, when it is created, and cannot be changed later.": "朋友的帳號在註冊當下與你綁定，之後無法更改。",
-  "If you pay for a subscription, earned months are saved and start after your paid period ends. Your card is never charged differently.":
-    "如果你有付費訂閱，獲得的月數會先存著，等付費期間結束後接續生效，不會影響扣款。",
+  "Anyone paying for a subscription (you or your friend) has their month saved; it starts after the paid period ends. Cards are never charged differently.":
+    "有付費訂閱的一方（你或朋友），獲得的月數會先存著，等付費期間結束後接續生效，不會影響扣款。",
   "Invite Pro is free: no card needed, and it simply ends when the time runs out — no automatic charge.": "邀請獲得的 Pro 完全免費，無需綁卡；到期自動回到免費方案，不會自動扣款。",
-  "Rewards obtained by fake or duplicate accounts may be revoked.": "以假帳號或重複帳號取得的獎勵，我們保留撤銷的權利。",
+  "Rewards obtained by fake or duplicate accounts may be revoked.": "以假帳號或重複帳號取得的獎勵，我們保留撤銷雙方獎勵的權利。",
   "Your progress": "邀請進度",
   "Signed up": "已註冊",
   "In progress": "進行中",
-  "{count} queued for next month": "{count} 位等待下月發放",
   "Pro earned": "已獲得 Pro",
   months: "個月",
   "Months earned": "已獲得月數",
-  "{left} more months available · {used}/{monthly} this month": "還可再獲得 {left} 個月 · 本月 {used}/{monthly}",
-  "You've reached the {lifetime}-month maximum. Thank you for sharing judge.!": "你已達到 {lifetime} 個月的上限，謝謝你推薦 judge.！",
+  "{left} more successful invites can earn you Pro.": "再成功邀請 {left} 位朋友，你還能獲得 Pro。",
+  "You've earned the {lifetime}-month maximum. Friends who join from now on still get their own month of Pro, so keep sharing!":
+    "你已領滿 {lifetime} 個月的上限。之後加入的朋友仍會獲得 1 個月 Pro，歡迎繼續分享！",
+  "{count} friends joined after the maximum and got their own Pro.": "有 {count} 位朋友在你領滿後加入，他們仍獲得了自己的 Pro。",
   "Current plan": "目前方案",
   "Pro · until {date}": "Pro · 可使用至 {date}",
   "{days} days saved — they start after your paid subscription ends.": "已存入 {days} 天，付費訂閱結束後接續生效。",
@@ -69,19 +78,37 @@ export const referralsDictionary: Record<string, string> = {
   "Your friend needs to verify their email.": "朋友還需要驗證註冊信箱。",
   "Waiting for a first AC": "等待解出第一題",
   "Verified. One accepted solution to go.": "信箱已驗證，再 AC 一題就完成。",
-  "Done, queued for next month": "已完成，下個月發放",
-  "This month's reward slots are used; it will be added automatically.": "本月名額已用完，下個月會自動發放。",
-  "1 month of Pro earned": "已獲得 1 個月 Pro",
+  "Done, adding Pro": "已完成，發放中",
+  "Both of your months are being added. Refresh in a moment.": "雙方的 Pro 正在發放，稍後重新整理即可看到。",
+  "You both got 1 month of Pro": "你們各獲得 1 個月 Pro",
   "Added to your Pro time.": "已加進你的 Pro 使用期限。",
-  "Saved for later": "已存入",
+  "Your month is saved": "你的 1 個月已存入",
   "Starts after your paid subscription ends.": "付費訂閱結束後接續生效。",
+  "Joined, got their own Pro": "已加入，朋友獲得 Pro",
+  "You had already earned the maximum, so this one adds nothing for you.": "你已領滿上限，這位朋友不會再為你增加 Pro。",
   "Not eligible": "不符合獎勵條件",
   "This signup does not meet the invite rules.": "這個帳號不符合邀請規則（例如重複的信箱或既有帳號）。",
   "Revoked": "已撤銷",
   "Removed after review.": "經審核後撤銷。",
 
+  // Welcome card on /invite, for someone who joined through a link
+  "Your welcome gift from {name}'s invite: 1 month of Pro": "{name} 邀請你加入，送你 1 個月 Pro",
+  "Your welcome gift: 1 month of Pro": "你的歡迎禮：1 個月 Pro",
+  "Verify your email and solve your first problem to get it.": "驗證信箱並解出第一題，就能領取。",
+  "Email verified. Solve your first problem to get it.": "信箱已驗證，再解出第一題就能領取。",
+  "Done! Your month of Pro is being added.": "完成！你的 1 個月 Pro 正在發放。",
+  "Received. It was added to your Pro time.": "已領取，已加進你的 Pro 使用期限。",
+  "Received and saved. It starts after your paid subscription ends.": "已領取並存入，付費訂閱結束後接續生效。",
+  "This account doesn't qualify for the welcome month (for example, the mailbox was used before).": "這個帳號不符合歡迎禮的條件（例如這個信箱之前已使用過）。",
+  "This welcome month was removed after review.": "這份歡迎禮經審核後已撤銷。",
+  "Verify my email →": "前往驗證信箱 →",
+  "Pick a problem →": "挑一題開始 →",
+
   // Invite landing (/i/<code>)
   "{handle} invited you to practise on judge.": "{handle} 邀請你一起在 judge. 練程式",
+  "Join now and get 1 month of Pro free": "現在加入，免費送你 1 個月 Pro",
+  "Verify your email and solve your first problem: you and {handle} each get 1 month of Pro. No card needed.":
+    "驗證信箱並解出第一題後，你和 {handle} 各獲得 1 個月 Pro，不需綁卡。",
   "Practise programming on judge.": "在 judge. 練程式",
   "This invite link is invalid or no longer active, but you can still sign up for free.": "這個邀請連結無效或已失效，不過你仍然可以免費註冊。",
   "Free to start: practise UVa, CPE and GPE problems with instant judging": "免費開始：UVa、CPE、GPE 題目線上即時評測",
@@ -91,18 +118,16 @@ export const referralsDictionary: Record<string, string> = {
   "You're already signed in. Invite links only apply to new accounts.": "你已經登入了。邀請連結只適用於新註冊的帳號。",
   "Go to problems →": "前往題目 →",
   "Get your own invite link": "取得我的邀請連結",
-  "Accept invite and sign up free": "接受邀請，免費註冊",
+  "Accept invite and get 1 month of Pro": "接受邀請，領取 1 個月 Pro",
   "Sign up free": "免費註冊",
   "Browse problems first": "先逛逛題目",
   "I already have an account": "我已經有帳號",
-  "Your invite is remembered on this device for 30 days. After you verify your email and solve your first problem, {handle} gets 1 month of Pro as a thank-you.":
-    "這個邀請會在此裝置保留 30 天。你驗證信箱並解出第一題後，{handle} 會獲得 1 個月 Pro 作為謝禮。",
+  "Your invite is remembered on this device for 30 days, so you can look around first. Only new accounts qualify, and each mailbox can receive the welcome month once.":
+    "這個邀請會在此裝置保留 30 天，可以先逛逛再註冊。僅限新帳號，每個信箱只能領取一次歡迎禮。",
 
   // Register page
   "Invitation": "邀請",
   "{handle} invited you to judge.": "{handle} 邀請你加入 judge.",
-  "Practising here is free. Once you verify your email and solve your first problem, {handle} gets 1 month of Pro as a thank-you.":
-    "在這裡練習完全免費。你驗證信箱並解出第一題後，{handle} 會獲得 1 個月 Pro 作為謝禮。",
   "Not invited by this person? Remove": "不是這位朋友邀請的？移除",
 
   // Entry points
@@ -111,8 +136,10 @@ export const referralsDictionary: Record<string, string> = {
   "Plus {days} days of Pro from invites, starting after your subscription ends.": "另有 {days} 天邀請獎勵 Pro，將在訂閱結束後接續生效。",
   "Invite friends to earn extra Pro months": "邀請好友，再多賺幾個月 Pro",
   "Or invite friends and get Pro free": "或邀請好友，免費獲得 Pro",
-  "Months you earn are saved and start after your subscription ends.": "獲得的月數會先存著，訂閱結束後自動接續。",
-  "1 month of Pro for every friend who signs up, verifies their email and solves a first problem.": "每位朋友註冊、驗證信箱並解出第一題，你就多 1 個月 Pro。",
+  "Your friend gets 1 month of Pro; yours is saved and starts after your subscription ends (up to {lifetime} months).":
+    "朋友獲得 1 個月 Pro；你的會先存著，訂閱結束後自動接續（最多 {lifetime} 個月）。",
+  "When a friend signs up, verifies their email and solves a first problem, you both get 1 month of Pro (up to {lifetime} months for you).":
+    "朋友註冊、驗證信箱並解出第一題後，你們各獲得 1 個月 Pro（你最多可獲得 {lifetime} 個月）。",
   "Get your invite link": "取得邀請連結",
   "Or invite a friend for free Pro": "或邀請好友免費得 Pro",
 };
