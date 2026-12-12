@@ -60,6 +60,10 @@ test("standalone practice uses compact chrome without moving the workspace", asy
     }
     await page.screenshot({ path: info.outputPath("practice-workspace.png"), fullPage: true });
     // Delay the isolated database lookup while allowing Next to stream its loading boundary.
+    // Anonymous visitors share a short-lived cached problem response, which would skip the held
+    // lookup entirely. Any access_token cookie sends the page down the uncached per-user path; the
+    // API treats an invalid one as anonymous, so the page renders exactly as before.
+    await page.context().addCookies([{ name: "access_token", value: "e2e-uncached", url: "http://127.0.0.1:55430" }]);
     let releaseNext!: () => void;
     const nextReady = new Promise<void>(resolve => { releaseNext = resolve; });
     await page.goto(`/problems/${problem.slug}?listSource=problems`);
