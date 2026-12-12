@@ -30,6 +30,7 @@ import {
 import { StripeBillingService } from "./stripe-billing.service";
 import { checkoutProvider } from "./stripe.config";
 import { currentBillingCatalog } from "./pricing.config";
+import { applyBankedReferralRewards } from "../referrals/referral-engine";
 
 // ECPay has no "forever" recurring option — ExecTimes must be finite. These are the max values
 // ECPay allows for each PeriodType (999 for day/month, 99 for year), which is functionally
@@ -214,6 +215,9 @@ export class BillingService {
 
   /** Current plan + quota snapshot for the logged-in user (drives the pricing page and quota UI). */
   async status(userId: string) {
+    // Invite rewards banked during a paid subscription start once it has ended. Best effort: the
+    // referral sweep applies them too, and a failure here must not break the billing page.
+    await applyBankedReferralRewards(userId).catch(() => this.logger.warn(`Banked invite rewards pending for ${userId}`));
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException("User not found");
 
@@ -234,6 +238,7 @@ export class BillingService {
     });
     const subscription = await prisma.subscription.findFirst({ where: { userId, status: "ACTIVE" } });
     const signupGift = await prisma.signupProGrant.findFirst({ where: { userId, expiresAt: { gt: new Date() } }, orderBy: { grantedAt: "desc" } });
+    const bankedReferrals = await prisma.referral.aggregate({ where: { inviterId: userId, status: "REWARDED", rewardAppliedAt: null }, _sum: { rewardDays: true } });
     const firstCharge = subscription ? await prisma.payment.findUnique({ where: { merchantTradeNo: subscription.merchantTradeNo } }) : null;
     const refundablePayment = await this.findRefundableFirstPayment(userId);
     const refundRequest = await prisma.refundRequest.findUnique({ where: { userId } });
@@ -257,6 +262,8 @@ export class BillingService {
       planExpiresAt: pro ? user.planExpiresAt : null,
       planCancelRequested: pro && user.planCancelRequested,
       signupGift: pro && signupGift ? { grantedAt: signupGift.grantedAt, expiresAt: signupGift.expiresAt } : null,
+      /** Invite-reward days waiting for the current paid subscription to end. */
+      referralBankedDays: bankedReferrals._sum.rewardDays ?? 0,
       refundEligibleUntil: !refundRequest ? refundablePayment?.refundDeadlineAt ?? null : null,
       refundRequest: shownRefundRequest ? { id: shownRefundRequest.id, status: shownRefundRequest.status, requestedAt: shownRefundRequest.requestedAt, completedAt: shownRefundRequest.completedAt } : null,
       subscription: subscription ? { provider: subscription.provider, period: subscription.period, amountNtd: subscription.amountNtd,
@@ -644,6 +651,11 @@ export class BillingService {
     this.logger.log(
       `Subscription ${subscription.id} cancelled by user ${userId} — stays Pro until ${user.planExpiresAt?.toISOString()}, won't auto-renew.`,
     );
+    // Banked invite rewards continue right after the paid period that is now ending.
+    if (await applyBankedReferralRewards(userId).catch(() => 0)) {
+      const after = await prisma.user.findUnique({ where: { id: userId } });
+      return { plan: "PRO", planExpiresAt: after?.planExpiresAt ?? user.planExpiresAt };
+    }
     return { plan: "PRO", planExpiresAt: user.planExpiresAt };
   }
 

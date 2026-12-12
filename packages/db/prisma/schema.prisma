@@ -276,9 +276,14 @@ model User {
   /// Null means no deletion is pending.
   deletionRequestedAt DateTime?
   settings     Json     @default("{}")
+  /// Personal invite code for /i/<code> links (邀請好友). Created the first time the user opens the
+  /// invite page and never changes, so links already shared keep working.
+  referralCode String?  @unique
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  referralsSent        Referral[]           @relation("ReferralInviter")
+  referredBy           Referral?            @relation("ReferralInvitee")
   submissions          Submission[]
   contestParticipants  ContestParticipant[]
   discussions          Discussion[]
@@ -337,6 +342,58 @@ model SignupProGrant {
   @@unique([campaignId, emailHash])
   @@index([userId])
   @@map("signup_pro_grants")
+}
+
+enum ReferralStatus {
+  PENDING
+  REWARDED
+  NOT_ELIGIBLE
+  REVOKED
+}
+
+/// One row per account created through an invite link (see apps/api/src/referrals). Written once,
+/// in the signup request, and never re-pointed: inviteeId is unique, so an account can only ever
+/// be attributed to one inviter. Rows outlive both accounts (SetNull) so a deleted-and-recreated
+/// mailbox cannot earn a second reward.
+model Referral {
+  id                String         @id @default(cuid())
+  inviterId         String?
+  inviter           User?          @relation("ReferralInviter", fields: [inviterId], references: [id], onDelete: SetNull)
+  inviteeId         String?        @unique
+  invitee           User?          @relation("ReferralInvitee", fields: [inviteeId], references: [id], onDelete: SetNull)
+  /// sha256 of the invitee's canonical email (Gmail dots and +tags removed).
+  inviteeEmailHash  String
+  /// PASSWORD or GOOGLE: which signup path created the invitee.
+  channel           String
+  status            ReferralStatus @default(PENDING)
+  /// Why a referral can never pay out: SELF_REFERRAL, DUPLICATE_IDENTITY, LIFETIME_CAP,
+  /// ACCOUNT_DELETED, INVITER_UNAVAILABLE.
+  ineligibleReason  String?
+  /// When the invitee first met every condition (verified email + first AC). Qualified rows that
+  /// are still PENDING are waiting for a monthly reward slot.
+  qualifiedAt       DateTime?
+  rewardedAt        DateTime?
+  rewardDays        Int?
+  /// Set only when rewarded and kept after a revoke: one mailbox can earn one reward, ever.
+  rewardedEmailHash String?        @unique
+  /// Null while the reward is banked (the inviter had an active paid subscription). Set when the
+  /// days were actually added to planExpiresAt.
+  rewardAppliedAt   DateTime?
+  /// The Pro interval this reward added, so a revoke takes back only what is still unused.
+  rewardStartsAt    DateTime?
+  rewardEndsAt      DateTime?
+  /// When the inviter was shown the "you earned Pro" toast.
+  announcedAt       DateTime?
+  revokedAt         DateTime?
+  revokedById       String?
+  revokeReason      String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([inviterId, status])
+  @@index([status, qualifiedAt])
+  @@index([inviteeEmailHash])
+  @@map("referrals")
 }
 
 /// Only a digest validates a bearer token. The encrypted delivery copy is erased after send.

@@ -6,6 +6,7 @@ import type Redis from "ioredis";
 import { REDIS_CLIENT } from "../common/redis.providers";
 import { escapeMailHtml, MailService } from "../common/mail.service";
 import { digestToken, openSecret, sealSecret, securityKey } from "./security-crypto";
+import { evaluateInvitee } from "../referrals/referral-engine";
 
 type Purpose = "PASSWORD_RESET" | "VERIFY_EMAIL";
 const INVALID_LINK = "This link is invalid or expired. Please request a new link.";
@@ -79,6 +80,8 @@ export class AccountSecurityService implements OnModuleInit, OnModuleDestroy {
       await tx.authChallenge.updateMany({ where: { userId: user.id }, data: { consumedAt: new Date(), tokenEncrypted: null } });
       await tx.securityEvent.create({ data: { userId: user.id, kind: "PASSWORD_RESET" } });
     });
+    // A reset also proves the mailbox (it sets emailVerifiedAt), which may complete an invite.
+    await evaluateInvitee(candidate.userId).catch(() => this.logger.warn("Invite evaluation pending after password reset"));
     // DB authVersion is authoritative: Redis cleanup failure cannot revive an old session.
     // No automatic login and no MFA removal, even after proving mailbox ownership.
     return { ok: true };
@@ -96,6 +99,8 @@ export class AccountSecurityService implements OnModuleInit, OnModuleDestroy {
       await tx.authChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date(), tokenEncrypted: null } });
       await tx.securityEvent.create({ data: { userId: user.id, kind: "EMAIL_VERIFIED" } });
     });
+    // A verified email may complete an invite (the other condition being a first AC).
+    await evaluateInvitee(candidate.userId).catch(() => this.logger.warn("Invite evaluation pending after email verification"));
     return { ok: true };
   }
 

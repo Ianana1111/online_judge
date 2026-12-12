@@ -19,6 +19,7 @@ import { LeaderboardModule } from "./leaderboard/leaderboard.module";
 import { LearnModule } from "./learn/learn.module";
 import { NotificationsModule } from "./notifications/notifications.module";
 import { PostsModule } from "./posts/posts.module";
+import { ReferralsModule } from "./referrals/referrals.module";
 import { REDIS_URL } from "./common/redis.providers";
 import { RedisModule } from "./common/redis.module";
 import { RolesGuard } from "./common/roles.guard";
@@ -59,6 +60,7 @@ import { UsersModule } from "./users/users.module";
     PostsModule,
     OperationsModule,
     AgentOpsModule,
+    ReferralsModule,
   ],
   controllers: [HealthController],
   providers: [

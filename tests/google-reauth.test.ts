@@ -65,3 +65,30 @@ it.each([true, false])("ordinary Google sign-in requires a verified profile (ver
   expect(res.cookie.mock.calls.map(([name]) => name)).toEqual(verified ? ["access_token", "refresh_token", "csrf_token"] : []);
   expect(res.redirect).toHaveBeenCalledWith(`http://127.0.0.1:55430${verified ? "" : "/login?error=google_failed"}`);
 });
+
+it("carries a valid invite code through Google sign-in and drops malformed ones", async () => {
+  vi.stubEnv("GOOGLE_CLIENT_ID", "local-client"); vi.stubEnv("GOOGLE_REDIRECT_URI", "http://127.0.0.1:55440/auth/google/callback");
+  vi.stubEnv("WEB_ORIGIN", "http://127.0.0.1:55430");
+  const start = (ref: string | undefined, intent?: string) => {
+    const res = { cookie: vi.fn(), clearCookie: vi.fn(), redirect: vi.fn() };
+    new AuthController({} as never, new TokenService(), {} as never).googleStart(intent, intent ? { id: "u", handle: "u", role: "USER", sid: "s" } : null, res as never, ref);
+    return res;
+  };
+  expect(start("abcd2345").cookie).toHaveBeenCalledWith("google_oauth_ref", "ABCD2345", expect.objectContaining({ httpOnly: true, path: "/auth/google" }));
+  for (const bad of ["not-a-code", "ABCD1234", undefined]) {
+    const res = start(bad);
+    expect(res.cookie.mock.calls.map(([name]) => name)).not.toContain("google_oauth_ref");
+    expect(res.clearCookie).toHaveBeenCalledWith("google_oauth_ref", { path: "/auth/google" });
+  }
+  // Re-authentication flows never create accounts, so they never carry a code.
+  expect(start("ABCD2345", "security").cookie.mock.calls.map(([name]) => name)).not.toContain("google_oauth_ref");
+
+  const auth = { loginWithGoogle: vi.fn().mockResolvedValue({ user: { id: "fixture", handle: "fixture", email: "fixture@example.test", role: "USER" }, accessToken: "access", refreshToken: "refresh", csrfToken: "csrf", accessMaxAgeMs: 60_000, refreshMaxAgeMs: 60_000 }) };
+  const controller = new AuthController(auth as never, new TokenService(), { set: vi.fn().mockResolvedValue("OK") } as never);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "google-test-token" })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ sub: "google-subject", email: "verified@example.test", email_verified: true }))));
+  const res = { cookie: vi.fn(), clearCookie: vi.fn(), redirect: vi.fn() };
+  await controller.googleCallback("code", "state", null, { cookies: { google_oauth_state: "state", google_oauth_ref: "ABCD2345" } } as never, res as never);
+  expect(auth.loginWithGoogle).toHaveBeenCalledWith("google-subject", "verified@example.test", "verified", "ABCD2345");
+  expect(res.clearCookie).toHaveBeenCalledWith("google_oauth_ref", { path: "/auth/google" });
+});

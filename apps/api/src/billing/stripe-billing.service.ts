@@ -6,6 +6,7 @@ import { accessAfterRefund, refundDeadline, REFUND_POLICY_VERSION, type BillingP
 import { StripeGateway } from "./stripe.gateway";
 import { STRIPE_EVENTS } from "./stripe.config";
 import { currentBillingCatalog } from "./pricing.config";
+import { applyBankedReferralRewards } from "../referrals/referral-engine";
 
 const idOf = (value: string | { id: string } | null | undefined) => typeof value === "string" ? value : value?.id;
 const terminal = (s: Stripe.Subscription) => ["canceled", "incomplete_expired"].includes(s.status);
@@ -121,6 +122,11 @@ export class StripeBillingService {
       const otherActive = await tx.subscription.count({ where: { userId, status: "ACTIVE" } });
       return tx.user.update({ where: { id: userId }, data: { planCancelRequested: otherActive === 0 } });
     });
+    // Banked invite rewards continue right after the paid period that is now ending.
+    if (await applyBankedReferralRewards(userId).catch(() => 0)) {
+      const after = await prisma.user.findUnique({ where: { id: userId } });
+      return { plan: "PRO" as const, planExpiresAt: after?.planExpiresAt ?? user.planExpiresAt };
+    }
     return { plan: "PRO" as const, planExpiresAt: user.planExpiresAt };
   }
 
@@ -201,6 +207,9 @@ export class StripeBillingService {
       if (remote.status === "incomplete_expired") await tx.payment.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "REJECTED", dismissedByUser: true } });
       if (terminal(remote) && !other) await tx.user.update({ where: { id: order.userId }, data: { planCancelRequested: true } });
     });
+    // A subscription ended at Stripe (portal, failed payments): banked invite rewards continue
+    // after the paid period. Best effort; the referral sweep and billing status retry.
+    if (terminal(remote)) await applyBankedReferralRewards(order.userId).catch(() => 0);
   }
 
   async syncInvoice(id: string) {

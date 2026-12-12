@@ -10,6 +10,7 @@ import { REDIS_CLIENT } from "../common/redis.providers";
 import { isUnlimited } from "../billing/billing.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { TokenService } from "./token.service";
+import { attributeReferral } from "../referrals/referral-engine";
 
 /** Shared by both signup paths (password register + first-time Google login) so a brand new
  * account always sees the same launch-promo nudge in their notification bell, regardless of how
@@ -61,6 +62,8 @@ export class AuthService {
     const user = await prisma.user.create({
       data: { handle: dto.handle, email: dto.email, passwordHash, role: "USER" },
     });
+    // Only ever here, for the account just created: an existing account can never be attributed.
+    if (dto.ref) await attributeReferral({ inviteeId: user.id, inviteeEmail: user.email, code: dto.ref, channel: "PASSWORD" });
     await notifyNewUserOfLaunchPromo(this.notifications, user.id);
     return this.issueSession(user.id, user.handle, user.email, user.role, user.authVersion);
   }
@@ -78,7 +81,7 @@ export class AuthService {
 
   /** Finds the linked Google identity or creates an account. An email match never silently links
    * an identity to an existing account. */
-  async loginWithGoogle(googleId: string, email: string, suggestedHandle: string): Promise<IssuedSession> {
+  async loginWithGoogle(googleId: string, email: string, suggestedHandle: string, referralCode?: string): Promise<IssuedSession> {
     let user = await prisma.user.findUnique({ where: { googleId } });
     if (!user) {
       const byEmail = await prisma.user.findUnique({ where: { email } });
@@ -87,6 +90,7 @@ export class AuthService {
       } else {
         const handle = await this.uniqueHandleFrom(suggestedHandle);
         user = await prisma.user.create({ data: { handle, email, googleId, role: "USER", emailVerifiedAt: new Date() } });
+        if (referralCode) await attributeReferral({ inviteeId: user.id, inviteeEmail: user.email, code: referralCode, channel: "GOOGLE" });
         await notifyNewUserOfLaunchPromo(this.notifications, user.id);
       }
     }

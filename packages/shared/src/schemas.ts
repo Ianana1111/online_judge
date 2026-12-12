@@ -2,6 +2,7 @@ import { z } from "zod";
 import { VERDICTS } from "./verdicts.js";
 import { canonicalSchoolName } from "./taiwanUniversityDomains.js";
 import { TAIWAN_UNIVERSITIES } from "./taiwanUniversities.js";
+import { referralCodeField } from "./referral.js";
 
 export const registerSchema = z.object({
   handle: z
@@ -11,6 +12,9 @@ export const registerSchema = z.object({
     .regex(/^[a-zA-Z0-9_]+$/, "handle may only contain letters, numbers, underscore"),
   email: z.string().email(),
   password: z.string().min(8).max(128),
+  /** Invite code from a friend's link. Optional, and a malformed one is dropped rather than
+   * failing the signup. */
+  ref: referralCodeField,
 });
 export type RegisterDto = z.infer<typeof registerSchema>;
 

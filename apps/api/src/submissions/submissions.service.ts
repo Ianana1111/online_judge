@@ -30,6 +30,7 @@ import { JUDGE_LOCAL_QUEUE, JUDGE_REMOTE_QUEUE, REDIS_CLIENT } from "../common/r
 
 import { BillingService, currentMonthKey } from "../billing/billing.service";
 import { AchievementsService } from "../achievements/achievements.service";
+import { evaluateInvitee } from "../referrals/referral-engine";
 
 const PAGE_SIZE = 20;
 const FEED_SIZE = 50;
@@ -272,6 +273,8 @@ export class SubmissionsService {
     // live SSE stream — achievement/notification delivery is polled separately, not time-critical.
     if (dto.status === "AC") {
       await this.achievements.evaluateAfterAc(updated!.userId, updated!.problemId).catch(() => this.logger.warn(`Achievement evaluation pending for ${submissionId}`));
+      // A first AC may complete an invite and earn the inviter Pro; the referral sweep retries.
+      await evaluateInvitee(updated!.userId).catch(() => this.logger.warn(`Invite evaluation pending for ${submissionId}`));
     }
 
     return { applied: true, detail: publicDetail };

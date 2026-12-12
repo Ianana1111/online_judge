@@ -3,7 +3,7 @@ import { Throttle } from "@nestjs/throttler";
 import { randomBytes } from "node:crypto";
 import type Redis from "ioredis";
 import type { Request, Response } from "express";
-import { loginSchema, registerSchema, type LoginDto, type RegisterDto } from "@oj/shared";
+import { loginSchema, normalizeReferralCode, registerSchema, type LoginDto, type RegisterDto } from "@oj/shared";
 import { clearAuthCookies, setAuthCookies, setCsrfCookie } from "../common/cookies.util";
 import { CurrentUser, OptionalAuth, Public, type RequestUser } from "../common/decorators";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
@@ -94,7 +94,7 @@ export class AuthController {
    * against. */
   @OptionalAuth()
   @Get("google")
-  googleStart(@Query("intent") intent: string | undefined, @CurrentUser() user: RequestUser | null, @Res() res: Response) {
+  googleStart(@Query("intent") intent: string | undefined, @CurrentUser() user: RequestUser | null, @Res() res: Response, @Query("ref") ref?: string) {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const redirectUri = process.env.GOOGLE_REDIRECT_URI;
     if (!clientId || !redirectUri) {
@@ -116,6 +116,11 @@ export class AuthController {
     res.cookie("google_oauth_state", state, cookieOpts);
     if (intent === "delete_account" || intent === "security") res.cookie("google_oauth_intent", intent, cookieOpts);
     else res.clearCookie("google_oauth_intent", { path: "/auth/google" });
+    // An invite code rides along through Google's redirect and is only used if this login ends up
+    // creating a new account (see AuthService.loginWithGoogle). Malformed codes are dropped.
+    const referralCode = !intent ? normalizeReferralCode(ref) : null;
+    if (referralCode) res.cookie("google_oauth_ref", referralCode, cookieOpts);
+    else res.clearCookie("google_oauth_ref", { path: "/auth/google" });
 
     const params = new URLSearchParams({
       client_id: clientId,
@@ -142,8 +147,10 @@ export class AuthController {
     const webOrigin = (process.env.WEB_ORIGIN ?? "http://localhost:3000").split(",")[0].trim();
     const cookieState = req.cookies?.google_oauth_state;
     const intent = req.cookies?.google_oauth_intent;
+    const referralCode = normalizeReferralCode(req.cookies?.google_oauth_ref) ?? undefined;
     res.clearCookie("google_oauth_state", { path: "/auth/google" });
     res.clearCookie("google_oauth_intent", { path: "/auth/google" });
+    res.clearCookie("google_oauth_ref", { path: "/auth/google" });
     const isDeleteReauth = intent === "delete_account";
     const isSecurityReauth = intent === "security";
 
@@ -224,7 +231,7 @@ export class AuthController {
       }
 
       const suggestedHandle = profile.email.split("@")[0] ?? profile.name ?? "user";
-      const session = await this.authService.loginWithGoogle(profile.sub, profile.email, suggestedHandle);
+      const session = await this.authService.loginWithGoogle(profile.sub, profile.email, suggestedHandle, referralCode);
       setAuthCookies(res, session);
       res.redirect(session.user.mfaRequired ? `${webOrigin}/verify-mfa` : session.user.mfaEnrollmentRequired ? `${webOrigin}/settings?section=security` : webOrigin);
     } catch (err) {
