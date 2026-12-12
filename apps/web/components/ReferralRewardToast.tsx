@@ -20,10 +20,15 @@ export default function ReferralRewardToast() {
   const pathname = usePathname();
   const queryClient = useQueryClient();
   const { user, patchUser } = useAuthStore();
+  // Same gate as NotificationBell: a session that still owes MFA (or is pending deletion) gets
+  // MFA_REQUIRED from the API, and apiFetch answers that by navigating to /verify-mfa. This
+  // component is on every page, so querying then would bounce users off pages that must work
+  // mid-MFA, such as /verify-school.
+  const active = !!user && !user.mfaRequired && !user.mfaEnrollmentRequired && !user.deletionRequestedAt;
   const { data } = useQuery({
     queryKey: REFERRAL_ANNOUNCEMENT_KEY,
     queryFn: () => apiFetch<{ announcement: ReferralAnnouncement | null }>("/referrals/announcement"),
-    enabled: !!user,
+    enabled: active,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     retry: false,
@@ -38,7 +43,7 @@ export default function ReferralRewardToast() {
   }, [user, applied, announcement, patchUser]);
 
   // The invite page shows the same news in place, and the upgrade flow stays distraction-free.
-  if (!user || !announcement || pathname?.startsWith("/invite") || pathname?.startsWith("/upgrade")) return null;
+  if (!active || !user || !announcement || pathname?.startsWith("/invite") || pathname?.startsWith("/upgrade")) return null;
 
   function dismiss() {
     queryClient.setQueryData(REFERRAL_ANNOUNCEMENT_KEY, { announcement: null });
