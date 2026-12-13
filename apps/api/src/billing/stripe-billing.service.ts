@@ -150,7 +150,10 @@ export class StripeBillingService {
     if (event.livemode !== config.livemode || event.account) throw new BadRequestException("Stripe webhook environment mismatch");
     if (!(STRIPE_EVENTS as readonly string[]).includes(event.type)) return { received: true };
     const objectId = (event.data.object as { id: string }).id;
-    const receipt = await prisma.stripeWebhookEvent.upsert({ where: { id: event.id }, create: { id: event.id, type: event.type, objectId, livemode: event.livemode }, update: {} });
+    // ON CONFLICT DO NOTHING, not upsert: Prisma's upsert reads before it inserts, so two
+    // simultaneous deliveries of one event could both try to insert and one would fail.
+    await prisma.stripeWebhookEvent.createMany({ data: { id: event.id, type: event.type, objectId, livemode: event.livemode }, skipDuplicates: true });
+    const receipt = await prisma.stripeWebhookEvent.findUniqueOrThrow({ where: { id: event.id } });
     if (receipt.processedAt) return { received: true };
     await prisma.stripeWebhookEvent.update({ where: { id: event.id }, data: { attempts: { increment: 1 } } });
     try {

@@ -66,6 +66,15 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Stripe ledger with isolated P
     expect((await prisma.subscription.findUniqueOrThrow({ where: { stripeSubscriptionId: f.remote.id } })).amountNtd).toBe(200);
     expect(await prisma.payment.count({ where: { userId: f.user.id, status: "APPROVED" } })).toBe(2);
   });
+  it("accepts many simultaneous first deliveries of the same event", async () => {
+    for (let round = 0; round < 10; round++) {
+      const f = await fixture(), eventId = `evt_${randomUUID()}`;
+      const results = await Promise.all(Array.from({ length: 6 }, () => f.event("invoice.paid", f.invoices.first.id, { eventId })));
+      expect(results).toEqual(Array(6).fill({ received: true }));
+      expect(await prisma.stripeWebhookEvent.count({ where: { id: eventId, processedAt: { not: null } } })).toBe(1);
+      expect(await prisma.payment.count({ where: { userId: f.user.id, status: "APPROVED" } })).toBe(1);
+    }
+  });
   it("flags wrong amounts for operator review without giving Pro", async () => {
     const f = await fixture(); f.invoices.first.amount_paid = 199;
     await f.event("invoice.paid", f.invoices.first.id);
