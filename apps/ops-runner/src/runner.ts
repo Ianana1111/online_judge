@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { opsRoleForStep, type OpsClaim, type OpsCompleteInput } from "@oj/shared";
-import { executeCodexStage, RunnerFailure } from "./codex.js";
+import { RunnerFailure } from "./codex.js";
+import { executeOpsStage } from "./provider.js";
 
 export class TransportError extends Error { constructor(readonly status: number) { super(`HTTP ${status}`); } }
 export type Transport = <T>(path: string, body?: unknown) => Promise<T>;
@@ -18,7 +19,7 @@ export function createTransport(origin: string, token: string): Transport {
   };
 }
 type Execute = (task: OpsClaim, signal: AbortSignal) => Promise<OpsCompleteInput>;
-export async function processTask(task: OpsClaim, transport: Transport, signal: AbortSignal, execute: Execute = executeCodexStage) {
+export async function processTask(task: OpsClaim, transport: Transport, signal: AbortSignal, execute: Execute = executeOpsStage) {
   const controller = new AbortController();
   const stop = () => controller.abort(); signal.addEventListener("abort", stop, { once: true });
   if (signal.aborted) controller.abort();

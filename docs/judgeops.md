@@ -1,5 +1,14 @@
 # JudgeOps：雲端監控＋Codex 執行器
 
+> **2026-12 起預設改用 Antigravity CLI（`agy`）。** 執行器透過 `JUDGEOPS_PROVIDER` 選擇模型來源：`antigravity`（預設，用你的 Google 帳號登入）或 `codex`（ChatGPT 登入，下文原本的說明）。兩者都不使用 API key，也不會自動改用付費額度（`useG1Credits=false`）。Gemini CLI 已不支援個人帳號，所以沒有採用。
+>
+> Antigravity 設定：
+> 1. 安裝 `agy`（預設路徑 `~/.local/bin/agy`，可用 `JUDGEOPS_AGY_BINARY` 改）。
+> 2. 登入一次（在你自己的終端機執行，會開瀏覽器）：`HOME=$HOME/.judgeops/agy-home ~/.local/bin/agy`，用 Google 登入後輸入 `/exit`。JudgeOps 用自己的 HOME，不會載入你個人的外掛、MCP、skills、hooks 和對話紀錄，也不會寫進去。
+> 3. `pnpm --filter @oj/ops-runner start --check` 只列出模型確認登入，不呼叫模型；然後 `launchctl kickstart -k gui/$(id -u)/tw.judge.ops-runner`。
+>
+> 安全限制：每次在空的臨時目錄執行；以自訂 agent `judgeops` 執行，工具清單只有 `finish`（實測 deny 清單擋不住網路搜尋與子代理，所以必須限制工具清單；空清單代表「全部工具」）；權限 deny 清單另外封鎖所有指令、檔案讀寫、網路、瀏覽器與 MCP（deny 優先於任何 allow/ask），並開啟終端機沙箱與 strict 模式、停用 slash 指令；串流中只要出現任何工具或子代理步驟就直接判定失敗；子行程不繼承 API key、付款／資料庫／JudgeOps 憑證；輸出由 `--json-schema` 及原本的 schema 雙重驗證。預設模型 `gemini-4-neon-high`，可用 `JUDGEOPS_AGY_MODEL` 改成 `agy models` 列出的其他模型（例如額度不足時改 `gemini-4-hydrogen-high`）。
+
 第一版實作日期：2026-10-05。第二階段的驗證、修復 PR、版本核准發布與独立 GCP 監控，請參閱 [工作流程文件](judgeops-workflows.md)。本頁保留第一版報告流程說明。報告入口：`https://judge.tw/admin/agent-ops`（僅管理員）；後台總覽也有入口。
 
 ## 已實作的流程
