@@ -106,7 +106,7 @@ export class UsersService {
     const passwordHash = await argon2.hash(dto.newPassword, { type: argon2.argon2id });
     const updated = await prisma.user.updateMany({ where: { id: userId, passwordHash: user.passwordHash, authVersion: user.authVersion }, data: { passwordHash, authVersion: { increment: 1 } } });
     if (!updated.count) throw new UnauthorizedException("Credentials changed. Please log in again.");
-    return this.auth.issueSession(user.id, user.handle, user.email, user.role, user.authVersion + 1);
+    return this.auth.issueSession(user.id, user.authVersion + 1);
   }
 
   /** Requests account deletion (PDPA right-to-erasure) — does NOT delete the row immediately.

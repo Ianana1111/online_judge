@@ -55,7 +55,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("account recovery and MFA with
   async function fixture(extra = {}) {
     const suffix = randomUUID();
     const user = await prisma.user.create({ data: { handle: `sec_${suffix}`, email: `${suffix}@example.test`, passwordHash, ...extra } }); ids.push(user.id); addressKeys.push(`account-mail:${digestToken(user.email.toLowerCase())}`);
-    const session = await auth.issueSession(user.id, user.handle, user.email, user.role);
+    const session = await auth.issueSession(user.id);
     const payload = tokens.verifyAccessToken(session.accessToken);
     const actor: RequestUser = { id: user.id, role: user.role, handle: user.handle, sid: payload.sid, authVersion: payload.ver };
     return { user, actor, session };
@@ -94,7 +94,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("account recovery and MFA with
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     await expect(check(f.session)).rejects.toThrow();
     await expect(auth.refresh(f.session.refreshToken)).rejects.toThrow();
-    await expect(auth.issueSession(f.user.id, f.user.handle, f.user.email, f.user.role, 0)).rejects.toThrow();
+    await expect(auth.issueSession(f.user.id, 0)).rejects.toThrow();
     const user = await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } });
     expect(user.authVersion).toBe(1); expect(user.emailVerifiedAt).not.toBeNull();
     expect(await prisma.securityEvent.count({ where: { userId: user.id, kind: "PASSWORD_RESET" } })).toBe(1);

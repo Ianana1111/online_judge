@@ -65,7 +65,7 @@ export class AuthService {
     // Only ever here, for the account just created: an existing account can never be attributed.
     if (dto.ref) await attributeReferral({ inviteeId: user.id, inviteeEmail: user.email, code: dto.ref, channel: "PASSWORD" });
     await notifyNewUserOfLaunchPromo(this.notifications, user.id);
-    return this.issueSession(user.id, user.handle, user.email, user.role, user.authVersion);
+    return this.issueSession(user.id, user.authVersion);
   }
 
   async login(dto: LoginDto): Promise<IssuedSession> {
@@ -76,7 +76,7 @@ export class AuthService {
     // is exactly what makes the timing gap measurable if we skip it here).
     const ok = await argon2.verify(user?.passwordHash ?? DUMMY_PASSWORD_HASH, dto.password);
     if (!user || !user.passwordHash || !ok) throw new UnauthorizedException("Invalid handle or password");
-    return this.issueSession(user.id, user.handle, user.email, user.role, user.authVersion);
+    return this.issueSession(user.id, user.authVersion);
   }
 
   /** Finds the linked Google identity or creates an account. An email match never silently links
@@ -95,7 +95,7 @@ export class AuthService {
       }
     }
     if (!user.emailVerifiedAt && user.email === email) user = await prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
-    return this.issueSession(user.id, user.handle, user.email, user.role, user.authVersion);
+    return this.issueSession(user.id, user.authVersion);
   }
 
   /** Deletion reauthentication proves an existing identity without creating an account or
@@ -133,7 +133,7 @@ export class AuthService {
     const user = await prisma.user.findUnique({ where: { id: payload.sub } });
     if (!user || user.authVersion !== (payload.ver ?? 0)) throw new UnauthorizedException("Session has been revoked");
 
-    return this.issueSession(user.id, user.handle, user.email, user.role, user.authVersion, mfaAt ? Number(mfaAt) : undefined);
+    return this.issueSession(user.id, user.authVersion, mfaAt ? Number(mfaAt) : undefined);
   }
 
   async logout(refreshToken: string | undefined): Promise<void> {
@@ -221,7 +221,7 @@ export class AuthService {
    * the old password might be holding) while seamlessly re-authenticating the caller who just
    * proved they know the new password, in the same request.
    */
-  async issueSession(id: string, handle: string, email: string, role: string, expectedVersion?: number, mfaAt?: number): Promise<IssuedSession> {
+  async issueSession(id: string, expectedVersion?: number, mfaAt?: number): Promise<IssuedSession> {
     const current = await prisma.user.findUnique({ where: { id } });
     if (!current || (expectedVersion !== undefined && current.authVersion !== expectedVersion)) throw new UnauthorizedException("Credentials changed. Please log in again.");
     const ver = current.authVersion;

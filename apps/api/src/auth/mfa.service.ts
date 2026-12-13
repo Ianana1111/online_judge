@@ -74,7 +74,7 @@ export class MfaService {
       return updated;
     });
     await this.redis.del(context);
-    const session = await this.auth.issueSession(user.id, user.handle, user.email, user.role, user.authVersion, Date.now());
+    const session = await this.auth.issueSession(user.id, user.authVersion, Date.now());
     return { session, recoveryCodes: codes };
   }
 
@@ -115,7 +115,7 @@ export class MfaService {
       await tx.securityEvent.create({ data: { userId: actor.id, kind: "MFA_DISABLED" } });
       return tx.user.findUniqueOrThrow({ where: { id: actor.id } });
     });
-    return this.auth.issueSession(updated.id, updated.handle, updated.email, updated.role, updated.authVersion);
+    return this.auth.issueSession(updated.id, updated.authVersion);
   }
 
   async regenerate(actor: RequestUser, code: string, password?: string, googleProof?: string) {
@@ -127,7 +127,7 @@ export class MfaService {
       if (!updated.count) throw new UnauthorizedException("Security settings changed. Start again.");
       await tx.securityEvent.create({ data: { userId: actor.id, kind: "MFA_RECOVERY_CODES_REPLACED" } });
     });
-    const session = await this.auth.issueSession(user.id, user.handle, user.email, user.role, user.authVersion + 1, Date.now());
+    const session = await this.auth.issueSession(user.id, user.authVersion + 1, Date.now());
     return { session, recoveryCodes };
   }
 }
