@@ -37,17 +37,17 @@ async function main() {
       wait = Math.max(10, Math.min(300, retryAfterSeconds));
       if (task) {
         console.log(JSON.stringify({ event: "task_claimed", id: task.run.id, step: task.step }));
-        const result = await processTask(task, transport, stop.signal, (t, signal) => executeOpsStage(t, signal, { model }));
+        const result = await processTask(task, transport, stop.signal, (t, signal) => executeOpsStage(t, signal, { model, diagnostic: message => console.error(JSON.stringify({ event: "task_diagnostic", id: t.run.id, step: t.step, message: message.slice(0, 500) })) }));
         console.log(JSON.stringify({ event: "task_finished", id: task.run.id, result }));
         if (["QUOTA", "AUTH"].includes(result)) break;
       } else if (once) console.log(JSON.stringify({ event: "no_task", reason }));
     } catch (error) {
       if (error instanceof RunnerFailure && error.code === "AUTH") { console.error(opsSignInHint()); process.exitCode = 1; return; }
       if (error instanceof TransportError && [401, 403].includes(error.status)) { console.error("JudgeOps executor credential was rejected. Check expiration or revocation in the admin console."); process.exitCode = 1; return; }
-      console.error("JudgeOps API unavailable; retrying without calling the model.");
+      console.error(error instanceof RunnerFailure ? `${opsProvider()} temporarily unavailable (network or keychain); retrying.` : "JudgeOps API unavailable; retrying without calling the model.");
     }
     if (once || stop.signal.aborted) break;
     await delay(wait * 1000, undefined, { signal: stop.signal }).catch(() => {});
   }
 }
-main().catch(error => { console.error(error instanceof RunnerFailure ? `${opsProvider()} preflight failed: ${error.code}. ${opsSignInHint()}` : "JudgeOps could not start. Check local configuration."); process.exitCode = 1; });
+main().catch(error => { console.error(error instanceof RunnerFailure ? `${opsProvider()} preflight failed: ${error.code}. ${error.code === "AUTH" ? opsSignInHint() : "Network or keychain unavailable; the service will retry."}` : "JudgeOps could not start. Check local configuration."); process.exitCode = 1; });

@@ -3,7 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGY_DENY_ALL, agyArgs, agyEnvironment, checkAgyAuth, classifyAgyFailure, executeAgyJson, selectedAgyModel } from "../apps/ops-runner/src/agy";
+import { buildPrompt } from "../apps/ops-runner/src/codex";
 import { opsProvider } from "../apps/ops-runner/src/provider";
+import { opsAgentOutputSchema, type OpsClaim } from "../packages/shared/src/agentOps";
 
 const answer = { ok: true, note: "完成" };
 // Stand-in for the Antigravity CLI: records how it was called, then prints stream-json events in agy's format.
@@ -81,8 +83,19 @@ describe("JudgeOps Antigravity executor", () => {
       await expect(checkAgyAuth({ binary, home, force: true })).resolves.toBeUndefined();
     });
     await withFake([], async (binary, home) => {
-      await expect(checkAgyAuth({ binary, home, force: true })).rejects.toMatchObject({ code: "AUTH" });
+      const options = { binary, home, force: true, attempts: 2, retryDelayMs: 1 };
+      await expect(checkAgyAuth({ ...options, online: async () => true })).rejects.toMatchObject({ code: "AUTH" });
+      // agy prints the same message when the Mac is offline: that must not ask the owner to sign in again.
+      await expect(checkAgyAuth({ ...options, online: async () => false })).rejects.toMatchObject({ code: "EXECUTOR_ERROR" });
     }, "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.");
+  });
+  it("tells the model every list limit the validator enforces", () => {
+    const item = { title: "t", detail: "d", risk: "READ_ONLY" as const };
+    const output = { summary: "s", specialist: "SRE" as const, findings: [], hypotheses: [], actions: Array(6).fill(item), limitations: [], review: "NOT_REVIEWED" as const };
+    expect(opsAgentOutputSchema.safeParse(output).success).toBe(true);
+    expect(opsAgentOutputSchema.safeParse({ ...output, actions: Array(7).fill(item) }).success).toBe(false);
+    const prompt = buildPrompt({ role: "SRE", run: { title: "t", kind: "MANUAL", evidence: [], steps: [] } } as unknown as OpsClaim);
+    for (const limit of ["findings 最多 10 項", "hypotheses 最多 6 項", "actions 最多 6 項", "limitations 最多 8 項"]) expect(prompt).toContain(limit);
   });
   it("keeps secrets out of the CLI and validates configuration", () => {
     expect(agyEnvironment("/j", { HOME: "/real", PATH: "/bin", GEMINI_API_KEY: "s", GOOGLE_API_KEY: "s", JUDGEOPS_RUNNER_TOKEN: "s", DATABASE_URL: "s" })).toEqual({ HOME: "/j", PATH: "/bin" });

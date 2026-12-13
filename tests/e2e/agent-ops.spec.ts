@@ -26,7 +26,7 @@ test("JudgeOps reports, controls and executor onboarding work on desktop/mobile"
   await expect(page.getByText("仍需補充證據", { exact: true })).toBeVisible();
   await expect(page.getByText("涉及修改，尚未執行", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /範例執行異常/ }).click();
-  await expect(page.getByText("Codex 額度不足，已暫停；額度恢復後可重試", { exact: true })).toBeVisible();
+  await expect(page.getByText("AI 額度不足，已暫停；額度恢復後可重試", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "接續重試" }).click();
   await expect(page.getByRole("article", { name: "調查報告" }).getByText("等待執行", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "開啟調查派工" }).click();

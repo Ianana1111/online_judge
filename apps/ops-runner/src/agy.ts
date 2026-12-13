@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import { lookup } from "node:dns/promises";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { OpsFailure } from "@oj/shared";
 import { classifyCodexFailure, RunnerFailure, type CodexOptions } from "./codex.js";
 
@@ -95,9 +97,21 @@ function collect(child: ReturnType<typeof spawn>, onLine: (line: string) => void
 }
 
 let authCheckedAt = 0;
-/** Lists models (no model request) to confirm the JudgeOps home is signed in; cached for 10 minutes. */
-export async function checkAgyAuth(options: { binary?: string; home?: string; force?: boolean } = {}) {
+type AuthCheckOptions = { binary?: string; home?: string; force?: boolean; attempts?: number; retryDelayMs?: number; online?: () => Promise<boolean> };
+const googleReachable = () => lookup("oauth2.googleapis.com").then(() => true, () => false);
+/** Lists models (no model request) to confirm the JudgeOps home is signed in; cached for 10 minutes.
+ * agy also says "sign in" when the Mac is offline or the keychain is slow, so retry, and report
+ * AUTH only when Google is reachable. Otherwise it is a temporary EXECUTOR_ERROR. */
+export async function checkAgyAuth(options: AuthCheckOptions = {}) {
   if (!options.force && Date.now() - authCheckedAt < 600_000) return;
+  const attempts = options.attempts ?? 3;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (await listsModels(options)) { authCheckedAt = Date.now(); return; }
+    if (attempt < attempts) await delay(options.retryDelayMs ?? 5_000);
+  }
+  throw new RunnerFailure(await (options.online ?? googleReachable)() ? "AUTH" : "EXECUTOR_ERROR");
+}
+async function listsModels(options: AuthCheckOptions) {
   const home = options.home ?? agyHome(); await prepareAgyHome(home);
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(options.binary ?? agyBinary(), ["models"], { cwd: home, env: agyEnvironment(home), stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -106,8 +120,7 @@ export async function checkAgyAuth(options: { binary?: string; home?: string; fo
     child.once("error", () => { clearTimeout(timer); reject(new RunnerFailure("AUTH")); });
     child.once("close", () => { clearTimeout(timer); io.flush(); resolve(out + io.stderr()); });
   });
-  if (/sign in|not logged in|authentication required/i.test(output) || !/^\S+\t/m.test(output)) throw new RunnerFailure("AUTH");
-  authCheckedAt = Date.now();
+  return !/sign in|not logged in|authentication required/i.test(output) && /^\S+\t/m.test(output);
 }
 
 type AgyEvent = {

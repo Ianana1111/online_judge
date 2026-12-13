@@ -49,7 +49,7 @@ export type OpsRun = {
 };
 export type OpsClaim = { run: OpsRun; lease: string; leaseSeconds: number; role: OpsRole; step: number };
 export const OPS_FAILURE_LABELS: Record<OpsFailure | "LEASE_EXPIRED", string> = {
-  QUOTA: "Codex 額度不足，已暫停；額度恢復後可重試", AUTH: "Codex 登入需要更新，已暫停",
+  QUOTA: "AI 額度不足，已暫停；額度恢復後可重試", AUTH: "AI 帳號登入需要更新，已暫停",
   TIMEOUT: "調查逾時", INVALID_OUTPUT: "回覆未通過格式或證據檢查", EXECUTOR_ERROR: "執行器發生錯誤",
   INTERRUPTED: "執行器已中斷", LEASE_EXPIRED: "執行器失去連線，任務租約已到期",
 };
