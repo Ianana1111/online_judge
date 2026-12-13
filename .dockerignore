@@ -28,3 +28,6 @@ packages/db/audit/pdf-cache
 packages/db/prisma/dev.db
 
 apps/ops-runner/runtime
+
+# One-off content seeds (about 120 MB), run by hand against a database. No image uses them.
+packages/db/scripts/seed-*.ts
