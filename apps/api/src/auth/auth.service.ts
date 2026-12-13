@@ -4,29 +4,11 @@ import { randomUUID } from "node:crypto";
 import type Redis from "ioredis";
 import { prisma } from "@oj/db";
 import type { LoginDto, RegisterDto } from "@oj/shared";
-import { currentBillingCatalog } from "../billing/pricing.config";
 import { generateCsrfToken } from "../common/csrf.util";
 import { REDIS_CLIENT } from "../common/redis.providers";
 import { isUnlimited } from "../billing/billing.service";
-import { NotificationsService } from "../notifications/notifications.service";
 import { TokenService } from "./token.service";
 import { attributeReferral } from "../referrals/referral-engine";
-
-/** Shared by both signup paths (password register + first-time Google login) so a brand new
- * account always sees the same launch-promo nudge in their notification bell, regardless of how
- * they signed up. No-ops once the promo window closes — never even shown after that. */
-async function notifyNewUserOfLaunchPromo(notifications: NotificationsService, userId: string): Promise<void> {
-  // A pricing configuration error must not prevent signup or Google login.
-  let promo;
-  try { promo = currentBillingCatalog().promo; } catch { return; }
-  if (!promo) return;
-  await notifications.create(userId, {
-    type: "promo",
-    title: "開幕首月，鎖定你的 Pro 優惠價",
-    body: `於 ${new Date(promo.endsAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hourCycle: "h23" })}（台北時間）前建立訂閱訂單，首筆付款成功後，持續續訂享月繳 NT$200 或年繳 NT$2,000。詳見方案頁。`,
-    link: "/upgrade",
-  });
-}
 
 export interface IssuedSession {
   user: { id: string; handle: string; email: string; role: string; mfaRequired?: boolean; mfaEnrollmentRequired?: boolean };
@@ -48,7 +30,6 @@ const DUMMY_PASSWORD_HASH =
 export class AuthService {
   constructor(
     private readonly tokens: TokenService,
-    private readonly notifications: NotificationsService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
@@ -64,7 +45,6 @@ export class AuthService {
     });
     // Only ever here, for the account just created: an existing account can never be attributed.
     if (dto.ref) await attributeReferral({ inviteeId: user.id, inviteeEmail: user.email, code: dto.ref, channel: "PASSWORD" });
-    await notifyNewUserOfLaunchPromo(this.notifications, user.id);
     return this.issueSession(user.id, user.authVersion);
   }
 
@@ -91,7 +71,6 @@ export class AuthService {
         const handle = await this.uniqueHandleFrom(suggestedHandle);
         user = await prisma.user.create({ data: { handle, email, googleId, role: "USER", emailVerifiedAt: new Date() } });
         if (referralCode) await attributeReferral({ inviteeId: user.id, inviteeEmail: user.email, code: referralCode, channel: "GOOGLE" });
-        await notifyNewUserOfLaunchPromo(this.notifications, user.id);
       }
     }
     if (!user.emailVerifiedAt && user.email === email) user = await prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });

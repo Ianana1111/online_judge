@@ -22,8 +22,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("ended signup Pro gift", () =>
   });
 
   it("gives new accounts no free Pro through either signup path", async () => {
-    const notifications = { create: vi.fn() };
-    const auth = new AuthService({} as never, notifications as never, {} as never);
+    const auth = new AuthService({} as never, {} as never);
     vi.spyOn(auth, "issueSession").mockImplementation(async id => ({ user: { id } }) as never);
     const password = await auth.register({ handle: `gift_${suffix}_password`, email: `gift_${suffix}_password@example.test`, password: "DisposablePass123!" });
     users.push(password.user.id);
@@ -33,9 +32,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("ended signup Pro gift", () =>
       const user = await prisma.user.findUniqueOrThrow({ where: { id } });
       expect(user.plan).toBe("FREE"); expect(user.planExpiresAt).toBeNull();
       expect(await prisma.signupProGrant.count({ where: { userId: id } })).toBe(0);
-      expect(await prisma.notification.count({ where: { userId: id, title: { contains: "註冊禮" } } })).toBe(0);
+      expect(await prisma.notification.count({ where: { userId: id } })).toBe(0);
       const status = await new BillingService().status(id);
-      expect(status.plan).toBe("FREE"); expect(status.signupGift).toBeNull(); expect(status.submits.limit).not.toBeNull();
+      expect(status.plan).toBe("FREE"); expect(status.submits.limit).not.toBeNull();
     }
     const [{ exists }] = await prisma.$queryRaw<{ exists: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'grant_signup_pro') AS exists`;
     expect(exists).toBe(false);
@@ -48,7 +47,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("ended signup Pro gift", () =>
     await prisma.signupProGrant.create({ data: { campaignId, slot: 1, userId: user.id, emailHash: `test-${suffix}`, grantedAt: new Date(Date.now() - 10 * 86400000), expiresAt } });
     const status = await new BillingService().status(user.id);
     expect(status.plan).toBe("PRO");
-    expect(status.signupGift?.expiresAt).toEqual(expiresAt);
+    expect(status.planExpiresAt).toEqual(expiresAt);
     expect(status.submits.limit).toBeNull();
   });
 });

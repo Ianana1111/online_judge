@@ -1,4 +1,4 @@
-// Shared plan limits and historical prices. billingPricing.ts evaluates the current catalog;
+// Shared plan limits and prices. billingPricing.ts turns the prices into the public catalog;
 // paid orders and recurring subscriptions retain the amounts originally saved in the database.
 
 // FREE tier limits reset every calendar month (see billing.service.assertCanSubmit /
@@ -9,7 +9,7 @@ export const FREE_RUN_QUOTA = 20; // test runs a FREE account may start per cale
 
 export type BillingPeriod = "MONTHLY" | "YEARLY";
 
-// Unconfigured-campaign prices and legacy grant durations. Recurring periods are calendar based.
+// The price of every new subscription, and grant durations. Recurring periods are calendar based.
 export const PLAN_PRICING: Record<BillingPeriod, { amountNtd: number; days: number; label: string }> = {
   MONTHLY: { amountNtd: 200, days: 30, label: "月方案" },
   YEARLY: { amountNtd: 2000, days: 365, label: "年方案" },

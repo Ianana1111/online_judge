@@ -22,7 +22,7 @@ export default function AdminConsolePage() {
     {query.isError && <p role="alert" className="oj-card p-4 text-sm text-verdict-wa">總覽資料暫時無法取得。<button className="ml-2 underline" onClick={() => void query.refetch()}>重試</button></p>}
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       <Metric label="註冊會員" value={number(d?.accounts)} note={`近 30 天新增 ${number(d?.newAccounts30d)} 人`} href="/admin/users" />
-      <Metric label="一般會員 Pro" value={number(d?.activePro)} note={`含試用／贈送；自動續訂 ${number(d?.activeSubscriptions)} 筆`} href="/admin/analytics?tab=product" />
+      <Metric label="一般會員 Pro" value={number(d?.activePro)} note={`含邀請獎勵／贈送；自動續訂 ${number(d?.activeSubscriptions)} 筆`} href="/admin/analytics?tab=product" />
       <Metric label="近 30 天確認款項" value={d ? `NT$${number(d.confirmedGross30d)}` : "—"} note="已確認且未退款；不含僅授權" href="/admin/billing" />
       <Metric label="近 30 天退訂" value={number(d?.cancelledSubscriptions30d)} note={`同期退款／撤銷 NT$${number(d?.refunds30d)}`} href="/admin/analytics?tab=product" />
     </div>

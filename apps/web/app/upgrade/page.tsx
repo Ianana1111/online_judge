@@ -9,7 +9,7 @@ import { useAuthStore } from "@/store/auth";
 import BackButton from "@/components/BackButton";
 import type { BillingStatus } from "@/lib/types";
 import { useBillingPlans } from "@/lib/useBillingPlans";
-import { LaunchOffer, LaunchPriceLocked, PricingUnavailable } from "@/components/LaunchOffer";
+import PricingUnavailable from "@/components/PricingUnavailable";
 import { useT } from "@/lib/i18n/LocaleContext";
 import { useFocusTrap } from "@/lib/useFocusTrap";
 import { FREE_RUN_QUOTA, REFERRAL_LIFETIME_CAP, type BillingPeriod } from "@oj/shared";
@@ -87,7 +87,6 @@ function RequestRefundConfirmDialog({
 
 function UnsubscribeConfirmDialog({
   expiresLabel,
-  launchPriceLocked,
   refundEligibleUntilLabel,
   submitting,
   error,
@@ -96,7 +95,6 @@ function UnsubscribeConfirmDialog({
   onSwitchToRefund,
 }: {
   expiresLabel: string | null;
-  launchPriceLocked: boolean;
   /** Set only while the first-payment refund is still available — unsubscribing is then the wrong
    * action for anyone who actually wants their money back, so say so here rather than describing
    * only the post-window rule they aren't subject to yet. */
@@ -137,7 +135,6 @@ function UnsubscribeConfirmDialog({
             ? t("Your card won't be charged again. You'll keep full Pro access until {date}, then switch to Free automatically.", { date: expiresLabel })
             : t("Your card won't be charged again. You'll keep full Pro access until your current period ends, then switch to Free automatically.")}
         </p>
-        {launchPriceLocked && <p className="mt-3 text-sm text-ink-200">{t("Cancelling ends your launch price lock. Your paid access remains until expiry; subscribing again uses the price available then.")}</p>}
         {refundEligibleUntilLabel ? (
           <div className="mt-3 rounded-lg border border-brand/30 bg-brand/5 p-3">
             <p className="text-sm text-ink-200">
@@ -255,8 +252,6 @@ export default function UpgradePlanPage() {
   // them (mirrors NavBar's showUpgrade condition, since this page is reachable by direct URL too).
   const notApplicable = isAdmin || user?.isStudent;
 
-  const promo = plans?.promo;
-
   return (
     // NavBar renders nothing on /upgrade* (see NavBar's own check) and Footer does the same (see
     // Footer's own check) — so unlike every other page, there's no 56px navbar to subtract here,
@@ -292,7 +287,6 @@ export default function UpgradePlanPage() {
             </div>
           )}
 
-          {!isPro && !notApplicable && promo && <LaunchOffer promo={promo} />}
           {(!user || (user && !notApplicable && !isLoading)) && (
             <div className="grid items-start gap-5 sm:grid-cols-2">
               <div className={`${pricingStyles.surface} order-2 flex flex-col p-6 sm:order-1 sm:p-7`}>
@@ -347,11 +341,6 @@ export default function UpgradePlanPage() {
               </div>
 
               <div className={`${pricingStyles.surface} ${pricingStyles.featured} relative order-1 flex flex-col p-6 sm:order-2 sm:p-7`}>
-                {!isPro && promo && (
-                  <span className="absolute -top-2.5 right-4 rounded-full bg-verdict-wa px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-onbrand">
-                    {t("Launch month offer")}
-                  </span>
-                )}
                 <h2 className="font-display text-2xl font-semibold tracking-tight text-ink-50">Pro</h2>
                 {!status?.subscription && <p className="mb-6 mt-2 text-sm text-ink-400">{t("For focused, consistent practice.")}</p>}
                 {isPro && status?.subscription ? (
@@ -371,7 +360,6 @@ export default function UpgradePlanPage() {
                         ? t("Subscribed — renews on {date}", { date: new Date(status.subscription.nextChargeAt).toLocaleDateString(undefined, { timeZone: "Asia/Taipei" }) })
                         : t("Subscribed — renews automatically")}
                     </p>
-                    {status.subscription.launchPriceLocked && <LaunchPriceLocked />}
                     {!!status.referralBankedDays && (
                       <p className="mt-2 text-xs leading-5 text-ink-300">
                         {t("Plus {days} days of Pro from invites, starting after your subscription ends.", { days: status.referralBankedDays })}
@@ -383,20 +371,19 @@ export default function UpgradePlanPage() {
                     <p className="flex items-start gap-2 text-base font-semibold text-ink-50 sm:text-lg">
                       <span aria-hidden className="mt-2 h-2 w-2 shrink-0 rounded-full bg-verdict-ac" />
                       <span>
-                        {status?.signupGift ? t("Welcome gift · 30 days of Pro") : t("Active")}
+                        {t("Active")}
                         {expiresLabel ? (
                           <span className="mt-0.5 block text-xs font-normal text-ink-400 sm:text-sm">{t("until {date}", { date: expiresLabel })}</span>
                         ) : null}
                       </span>
                     </p>
-                    {status?.signupGift && <p className="mt-2 pl-4 text-xs leading-5 text-ink-300">{t("Your welcome gift is free. No card required and no automatic charge when it ends.")}</p>}
                   </div>
                 ) : !plans ? (
                   <PricingUnavailable error={pricingError} retry={() => { void refreshPrices(); }} />
                 ) : (
                   <>
                     <BillingPeriodPicker period={period} prices={plans.effectivePricing} onChange={setPeriod} />
-                    <BillingPriceDetails period={period} prices={plans.effectivePricing} promo={plans.promo} pricing={plans.pricing} />
+                    <BillingPriceDetails period={period} prices={plans.effectivePricing} />
                   </>
                 )}
                 {isPro && status?.subscription ? (
@@ -496,7 +483,6 @@ export default function UpgradePlanPage() {
       {showUnsubscribeConfirm && (
         <UnsubscribeConfirmDialog
           expiresLabel={expiresLabel}
-          launchPriceLocked={!!status?.subscription?.launchPriceLocked}
           refundEligibleUntilLabel={refundEligibleUntilLabel}
           submitting={unsubscribing}
           error={unsubscribeError}

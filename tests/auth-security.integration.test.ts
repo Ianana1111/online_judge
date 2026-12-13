@@ -53,14 +53,14 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("live session authorization", 
     const f = await fixture(), oldSid = randomUUID(), newSid = randomUUID();
     const oldKey = `refresh:${f.user.id}:${oldSid}`, newKey = `refresh:${f.user.id}:${newSid}`, current = `refresh:current:${f.user.id}`;
     keys.push(oldKey, newKey, current); await redis.mset(oldKey, "1", newKey, "1", current, newSid);
-    const auth = new AuthService(tokens, {} as never, redis);
+    const auth = new AuthService(tokens, redis);
     await auth.logout(tokens.signRefreshToken({ sub: f.user.id, jti: oldSid }));
     expect(await redis.get(oldKey)).toBeNull(); expect(await redis.get(newKey)).toBe("1"); expect(await redis.get(current)).toBe(newSid);
   });
   it("Google reauthentication checks the linked subject without rotating or creating sessions", async () => {
     const f = await fixture(), googleId = randomUUID();
     await prisma.user.update({ where: { id: f.user.id }, data: { googleId } });
-    const auth = new AuthService(tokens, {} as never, redis);
+    const auth = new AuthService(tokens, redis);
     await auth.verifyGoogleReauthentication(f.user.id, googleId);
     await expect(auth.verifyGoogleReauthentication(f.user.id, "another-google-account")).rejects.toThrow();
     await expect(auth.verifyGoogleReauthentication("missing-account", googleId)).rejects.toThrow();
@@ -72,6 +72,6 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("live session authorization", 
 
 it("reports a session-store outage instead of falsely confirming logout", async () => {
   const tokens = new TokenService(), redis = { eval: vi.fn().mockRejectedValue(new Error("Redis unavailable")) };
-  const auth = new AuthService(tokens, {} as never, redis as never);
+  const auth = new AuthService(tokens, redis as never);
   await expect(auth.logout(tokens.signRefreshToken({ sub: "fixture", jti: "session" }))).rejects.toThrow("Redis unavailable");
 });

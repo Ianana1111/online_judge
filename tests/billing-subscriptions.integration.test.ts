@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "../packages/db/src/index";
 import { BillingService } from "../apps/api/src/billing/billing.service";
-import { currentBillingCatalog } from "../apps/api/src/billing/pricing.config";
+import { billingCatalog } from "../packages/shared/src/billingPricing";
 import { computeCheckMacValue, cancelEcpayPeriod } from "../apps/api/src/billing/ecpay.util";
 
 // Published ECPay sandbox signing keys; no requests ever leave these tests.
@@ -13,11 +13,13 @@ vi.mock("../apps/api/src/billing/ecpay.util", async (original) => ({
   cancelEcpayPeriod: vi.fn(),
 }));
 const billing = new BillingService(), accounts: string[] = [];
-const startsAt = "2026-09-15T00:00:00+08:00", endsAt = "2026-10-15T00:00:00+08:00";
+const now = "2026-12-14T00:00:00+08:00", muchLater = "2027-11-14T00:00:00+08:00";
+// What checkout accepted after the launch campaign ended, before the price returned to NT$200.
+const RETIRED_VERSION = "launch-v2/1789529580000/1793462400000/400/4000/ended";
 const sign = async (body: Record<string, string>) => ({ ...body, CheckMacValue: await computeCheckMacValue(body, keys) });
 const gatewayDate = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 19).replace(/-/g, "/").replace("T", " ");
 function quote(period: "MONTHLY" | "YEARLY") {
-  const catalog = currentBillingCatalog();
+  const catalog = billingCatalog();
   return { expectedAmountNtd: catalog.effectivePricing[period], pricingVersion: catalog.pricingVersion };
 }
 async function account() {
@@ -29,56 +31,42 @@ async function firstNotification(order: Awaited<ReturnType<BillingService["creat
   return sign({ MerchantID: "3002607", MerchantTradeNo: String(order.fields.MerchantTradeNo), TradeNo: `GW${randomUUID().replace(/-/g, "").slice(0, 16)}`,
     TradeAmt: String(order.fields.TotalAmount), PaymentDate: gatewayDate(), RtnCode: "1" });
 }
-describe.skipIf(process.env.RUN_DB_TESTS !== "1")("launch orders and renewals with PostgreSQL", () => {
+describe.skipIf(process.env.RUN_DB_TESTS !== "1")("subscription orders and renewals with PostgreSQL", () => {
   beforeAll(() => {
     const db = new URL(process.env.DATABASE_URL ?? "invalid:");
     if (db.hostname !== "127.0.0.1" || db.port !== "55432" || db.pathname !== "/oj_test" || db.username !== "oj_test") throw new Error("Disposable local test database required");
   });
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(startsAt));
-    vi.stubEnv("LAUNCH_PROMO_STARTS_AT", startsAt); vi.stubEnv("LAUNCH_PROMO_ENDS_AT", endsAt); vi.stubEnv("PRO_REGULAR_YEARLY_PRICE_NTD", "4000");
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now));
   });
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+  afterEach(() => { vi.useRealTimers(); });
   afterAll(async () => { await prisma.user.deleteMany({ where: { id: { in: accounts } } }); await prisma.$disconnect(); });
 
-  it.each(["MONTHLY", "YEARLY"] as const)("locks %s checkout and renewals after the deadline, including a late first callback", async (period) => {
+  const renewalOf = (merchantTradeNo: string, amount: number) => ({ MerchantID: "3002607", MerchantTradeNo: merchantTradeNo,
+    TradeNo: `GW${randomUUID().replace(/-/g, "").slice(0, 16)}`, amount: String(amount), TotalSuccessTimes: "2", process_date: gatewayDate(), RtnCode: "1" });
+
+  it.each([["MONTHLY", 200], ["YEARLY", 2000]] as const)("charges the same %s price first and on every renewal", async (period, amount) => {
     const user = await account(), accepted = quote(period);
     const order = await billing.createEcpayOrder(user.id, period, accepted);
-    expect(order.fields.TotalAmount).toBe(period === "MONTHLY" ? 200 : 2000);
-    expect(order.fields.PeriodAmount).toBe(order.fields.TotalAmount);
-    expect(order.fields.PeriodType).toBe(period === "MONTHLY" ? "M" : "Y");
-    vi.setSystemTime(new Date(endsAt));
+    expect(order.fields).toMatchObject({ TotalAmount: amount, PeriodAmount: amount, PeriodType: period === "MONTHLY" ? "M" : "Y" });
     await billing.handleEcpayReturn(await firstNotification(order));
     const subscription = await prisma.subscription.findFirstOrThrow({ where: { userId: user.id } });
-    expect(subscription.pricingVersion).toBe(accepted.pricingVersion);
-    expect(subscription.amountNtd).toBe(accepted.expectedAmountNtd);
-    expect((await billing.status(user.id)).subscription?.launchPriceLocked).toBe(true);
-    // Even a later configuration outage must not block or reprice a valid renewal.
-    vi.stubEnv("PRO_REGULAR_YEARLY_PRICE_NTD", "");
-    const renewal = { MerchantID: "3002607", MerchantTradeNo: subscription.merchantTradeNo,
-      TradeNo: `GW${randomUUID().replace(/-/g, "").slice(0, 16)}`, amount: String(subscription.amountNtd), TotalSuccessTimes: "2", process_date: gatewayDate(), RtnCode: "1" };
-    await expect(billing.handleEcpayPeriodReturn(await sign({ ...renewal, amount: period === "MONTHLY" ? "400" : "4000" }))).rejects.toThrow();
+    expect(subscription).toMatchObject({ amountNtd: amount, pricingVersion: accepted.pricingVersion });
+    const renewal = renewalOf(subscription.merchantTradeNo, amount);
+    await expect(billing.handleEcpayPeriodReturn(await sign({ ...renewal, amount: String(amount * 2) }))).rejects.toThrow();
     await billing.handleEcpayPeriodReturn(await sign(renewal));
     await billing.handleEcpayPeriodReturn(await sign(renewal));
     const saved = await prisma.payment.findMany({ where: { subscriptionId: subscription.id }, orderBy: { cycleNumber: "asc" } });
     expect(saved).toHaveLength(2);
-    expect(saved.every((p) => p.amountNtd === accepted.expectedAmountNtd && p.pricingVersion === accepted.pricingVersion)).toBe(true);
+    expect(saved.every((p) => p.amountNtd === amount && p.pricingVersion === accepted.pricingVersion)).toBe(true);
   });
-  it("rejects stale, omitted and tampered quotes without creating payable orders", async () => {
-    const user = await account(), old = quote("MONTHLY");
-    vi.setSystemTime(new Date(endsAt));
-    for (const supplied of [undefined, old, { ...quote("MONTHLY"), expectedAmountNtd: 1 }]) {
+  it("asks a page that still shows NT$400 to confirm again instead of charging either price", async () => {
+    const user = await account();
+    for (const supplied of [undefined, { expectedAmountNtd: 400, pricingVersion: RETIRED_VERSION }, { expectedAmountNtd: 200, pricingVersion: RETIRED_VERSION }, { ...quote("MONTHLY"), expectedAmountNtd: 1 }]) {
       await expect(billing.createEcpayOrder(user.id, "MONTHLY", supplied)).rejects.toMatchObject({ status: 409 });
     }
     expect(await prisma.payment.count({ where: { userId: user.id } })).toBe(0);
-    const order = await billing.createEcpayOrder(user.id, "MONTHLY", quote("MONTHLY"));
-    expect(order.fields.TotalAmount).toBe(400); expect(order.fields.PeriodAmount).toBe(400);
-  });
-  it("requires renewed consent when annual price stays the same but launch eligibility ends", async () => {
-    vi.stubEnv("PRO_REGULAR_YEARLY_PRICE_NTD", "2000");
-    const user = await account(), old = quote("YEARLY"); vi.setSystemTime(new Date(endsAt));
-    await expect(billing.createEcpayOrder(user.id, "YEARLY", old)).rejects.toMatchObject({ status: 409 });
-    expect(await prisma.payment.count({ where: { userId: user.id } })).toBe(0);
+    expect((await billing.createEcpayOrder(user.id, "MONTHLY", quote("MONTHLY"))).fields.TotalAmount).toBe(200);
   });
   it("creates only one recurring order under concurrent clicks", async () => {
     const user = await account(), accepted = quote("MONTHLY");
@@ -86,36 +74,19 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("launch orders and renewals wi
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(await prisma.payment.count({ where: { userId: user.id } })).toBe(1);
   });
-  it.each(["MONTHLY", "YEARLY"] as const)("uses regular %s prices after cancellation and locks the new renewal amount", async (period) => {
-    const user = await account(), order = await billing.createEcpayOrder(user.id, period, quote(period));
-    await billing.handleEcpayReturn(await firstNotification(order));
+  it.each([["MONTHLY", 400, 200], ["YEARLY", 4000, 2000]] as const)("keeps an existing %s subscription at its saved NT$%i, and resubscribing costs NT$%i", async (period, saved, current) => {
+    const user = await account(), merchantTradeNo = `OLD${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const subscription = await prisma.subscription.create({ data: { userId: user.id, period, amountNtd: saved, pricingVersion: RETIRED_VERSION, merchantTradeNo } });
+    await prisma.payment.create({ data: { userId: user.id, period, amountNtd: saved, pricingVersion: RETIRED_VERSION, merchantTradeNo, method: "ECPAY", ecpayMethod: "CREDIT",
+      status: "APPROVED", isRecurring: true, paidAt: new Date(), subscriptionId: subscription.id, cycleNumber: 1 } });
+    await expect(billing.handleEcpayPeriodReturn(await sign(renewalOf(merchantTradeNo, current)))).rejects.toThrow();
+    await billing.handleEcpayPeriodReturn(await sign(renewalOf(merchantTradeNo, saved)));
+    expect((await billing.status(user.id)).subscription?.amountNtd).toBe(saved);
     vi.mocked(cancelEcpayPeriod).mockResolvedValue({ RtnCode: 1, RtnMsg: "OK" } as never);
     await billing.cancelSubscription(user.id);
-    vi.setSystemTime(new Date(endsAt));
-    const newOrder = await billing.createEcpayOrder(user.id, period, quote(period));
-    const amount = period === "MONTHLY" ? 400 : 4000;
-    expect(newOrder.fields.PeriodAmount).toBe(amount);
-    expect(newOrder.fields.TotalAmount).toBe(amount);
-    await billing.handleEcpayReturn(await firstNotification(newOrder));
-    expect((await billing.status(user.id)).subscription?.launchPriceLocked).toBe(false);
-    // Changing today's catalog cannot lower or raise the accepted regular subscription price.
-    vi.stubEnv("LAUNCH_PROMO_STARTS_AT", ""); vi.stubEnv("LAUNCH_PROMO_ENDS_AT", ""); vi.stubEnv("PRO_REGULAR_YEARLY_PRICE_NTD", "");
-    const renewal = { MerchantID: "3002607", MerchantTradeNo: String(newOrder.fields.MerchantTradeNo),
-      TradeNo: `GW${randomUUID().replace(/-/g, "").slice(0, 16)}`, amount: String(amount), TotalSuccessTimes: "2", process_date: gatewayDate(), RtnCode: "1" };
-    await expect(billing.handleEcpayPeriodReturn(await sign({ ...renewal, amount: period === "MONTHLY" ? "200" : "2000" }))).rejects.toThrow();
-    await billing.handleEcpayPeriodReturn(await sign(renewal));
-    expect((await billing.status(user.id)).subscription?.amountNtd).toBe(amount);
-  });
-  it("preserves legacy subscription amounts without mislabelling them as launch purchases", async () => {
-    vi.stubEnv("LAUNCH_PROMO_STARTS_AT", ""); vi.stubEnv("LAUNCH_PROMO_ENDS_AT", ""); vi.stubEnv("PRO_REGULAR_YEARLY_PRICE_NTD", "");
-    const user = await account(), order = await billing.createEcpayOrder(user.id, "MONTHLY");
-    await billing.handleEcpayReturn(await firstNotification(order));
-    expect((await billing.status(user.id)).subscription).toMatchObject({ amountNtd: 200, launchPriceLocked: false });
-  });
-  it("does not create an order from a partially configured campaign", async () => {
-    const user = await account(), accepted = quote("MONTHLY"); vi.stubEnv("LAUNCH_PROMO_ENDS_AT", "");
-    await expect(billing.createEcpayOrder(user.id, "MONTHLY", accepted)).rejects.toMatchObject({ status: 503 });
-    expect(await prisma.payment.count({ where: { userId: user.id } })).toBe(0);
+    vi.setSystemTime(new Date(muchLater));
+    const order = await billing.createEcpayOrder(user.id, period, quote(period));
+    expect(order.fields).toMatchObject({ TotalAmount: current, PeriodAmount: current });
   });
   // The completed-refund notice described the refunded purchase, but stayed on screen forever —
   // so after resubscribing it sat under a brand-new subscription claiming its Pro access had been

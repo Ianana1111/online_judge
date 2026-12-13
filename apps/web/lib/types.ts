@@ -82,7 +82,6 @@ export interface BillingStatus {
   plan: "FREE" | "PRO";
   planExpiresAt: string | null;
   planCancelRequested: boolean;
-  signupGift?: { grantedAt: string; expiresAt: string } | null;
   /** Invite-reward days waiting for the current paid subscription to end. */
   referralBankedDays?: number;
   // Non-null while the user can still self-serve a full refund of their first credit-card charge
@@ -92,7 +91,7 @@ export interface BillingStatus {
   refundRequest?: { id: string; status: "REQUESTED" | "PROCESSING" | "NEEDS_REVIEW" | "COMPLETED"; requestedAt: string; completedAt: string | null } | null;
   // Present only while an ECPay recurring (定期定額) subscription is ACTIVE — planExpiresAt
   // doubles as "renews on" for this case, since it auto-extends every successful auto-charge.
-  subscription: { provider?: "ECPAY" | "STRIPE"; period: "MONTHLY" | "YEARLY"; amountNtd: number; nextChargeAt: string | null; launchPriceLocked: boolean } | null;
+  subscription: { provider?: "ECPAY" | "STRIPE"; period: "MONTHLY" | "YEARLY"; amountNtd: number; nextChargeAt: string | null } | null;
   submits: { used: number; limit: number | null };
   virtualContests: { used: number; limit: number | null };
   pendingPayment: {

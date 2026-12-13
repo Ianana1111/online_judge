@@ -4,7 +4,7 @@ import { prisma, Prisma } from "@oj/db";
 import type { User } from "@oj/db";
 import {
   accessAfterRefund,
-  hasLaunchPriceLock,
+  billingCatalog,
   billingCycleEnd,
   parseEcpayPaymentDate,
   refundDeadline,
@@ -29,7 +29,6 @@ import {
 } from "./ecpay.util";
 import { StripeBillingService } from "./stripe-billing.service";
 import { checkoutProvider } from "./stripe.config";
-import { currentBillingCatalog } from "./pricing.config";
 import { applyBankedReferralRewards, bankedReferralDays } from "../referrals/referral-engine";
 
 // ECPay has no "forever" recurring option — ExecTimes must be finite. These are the max values
@@ -237,7 +236,6 @@ export class BillingService {
       orderBy: { createdAt: "desc" },
     });
     const subscription = await prisma.subscription.findFirst({ where: { userId, status: "ACTIVE" } });
-    const signupGift = await prisma.signupProGrant.findFirst({ where: { userId, expiresAt: { gt: new Date() } }, orderBy: { grantedAt: "desc" } });
     const referralBankedDays = await bankedReferralDays(userId);
     const firstCharge = subscription ? await prisma.payment.findUnique({ where: { merchantTradeNo: subscription.merchantTradeNo } }) : null;
     const refundablePayment = await this.findRefundableFirstPayment(userId);
@@ -261,13 +259,11 @@ export class BillingService {
       plan: unlimited ? "PRO" : "FREE",
       planExpiresAt: pro ? user.planExpiresAt : null,
       planCancelRequested: pro && user.planCancelRequested,
-      signupGift: pro && signupGift ? { grantedAt: signupGift.grantedAt, expiresAt: signupGift.expiresAt } : null,
       /** Invite-reward days waiting for the current paid subscription to end. */
       referralBankedDays,
       refundEligibleUntil: !refundRequest ? refundablePayment?.refundDeadlineAt ?? null : null,
       refundRequest: shownRefundRequest ? { id: shownRefundRequest.id, status: shownRefundRequest.status, requestedAt: shownRefundRequest.requestedAt, completedAt: shownRefundRequest.completedAt } : null,
       subscription: subscription ? { provider: subscription.provider, period: subscription.period, amountNtd: subscription.amountNtd,
-        launchPriceLocked: hasLaunchPriceLock(subscription.pricingVersion),
         nextChargeAt: subscription.provider === "STRIPE" ? subscription.stripeCurrentPeriodEnd : firstCharge?.paidAt ? billingCycleEnd(firstCharge.paidAt, subscription.period, subscription.totalSuccessTimes) : null } : null,
       submits: { used: submitsUsedThisMonth, limit: unlimited ? null : FREE_SUBMIT_QUOTA },
       virtualContests: { used: virtualUsed, limit: unlimited ? null : FREE_VIRTUAL_ATTEMPTS },
@@ -331,7 +327,7 @@ export class BillingService {
         data: {
           userId,
           period,
-          amountNtd: currentBillingCatalog().effectivePricing[period],
+          amountNtd: billingCatalog().effectivePricing[period],
           status: "APPROVED",
           method: "ADMIN_GRANT",
           reference: "Manually granted by admin",
@@ -417,15 +413,11 @@ export class BillingService {
     const order = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('billing_order'), hashtext(${userId}))`;
 
-      // Evaluate AFTER acquiring the lock: a queued request may cross the deadline. The client
-      // must acknowledge these exact terms before we create any payable gateway order.
+      // The client must acknowledge these exact terms before we create any payable gateway order.
       const createdAt = new Date();
-      const catalog = currentBillingCatalog(createdAt);
+      const catalog = billingCatalog(createdAt);
       const amountNtd = catalog.effectivePricing[period];
-      // During an additive rollout, the old client still displays the unchanged legacy prices.
-      // Once any campaign is configured, every checkout must acknowledge the versioned terms.
-      const legacyClient = catalog.pricingVersion === "legacy-v1" && quote?.expectedAmountNtd === undefined && quote?.pricingVersion === undefined;
-      if (!legacyClient && (quote?.expectedAmountNtd !== amountNtd || quote?.pricingVersion !== catalog.pricingVersion)) {
+      if (quote?.expectedAmountNtd !== amountNtd || quote?.pricingVersion !== catalog.pricingVersion) {
         throw new ConflictException({ code: "PRICE_CHANGED", message: "Pricing changed. Review the current price and confirm again." });
       }
 

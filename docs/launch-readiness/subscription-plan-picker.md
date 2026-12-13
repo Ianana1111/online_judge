@@ -1,4 +1,4 @@
-> Pricing policy updated 2026-09-16: see [current launch pricing](launch-pricing.md). The layout described here remains; active launch campaigns now display NT$400→200 monthly or NT$4,000→2,000 annually and preserve the agreed renewal price.
+> Current prices and rules: [Pro pricing](pricing.md). The launch campaign mentioned below has ended and its code was removed on 2026-12-13.
 
 # Monthly and annual Pro selection
 

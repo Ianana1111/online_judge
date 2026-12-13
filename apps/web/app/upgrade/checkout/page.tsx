@@ -9,7 +9,7 @@ import { useAuthStore } from "@/store/auth";
 import BackButton from "@/components/BackButton";
 import type { BillingStatus } from "@/lib/types";
 import { useBillingPlans } from "@/lib/useBillingPlans";
-import { LaunchOffer, LaunchPriceLocked, PricingUnavailable } from "@/components/LaunchOffer";
+import PricingUnavailable from "@/components/PricingUnavailable";
 import { useT } from "@/lib/i18n/LocaleContext";
 import { BillingPeriodPicker, BillingPriceDetails } from "@/components/BillingPeriodPicker";
 import pricingStyles from "@/components/PricingDesign.module.css";
@@ -74,7 +74,6 @@ function CheckoutPage() {
 
   const stripeCheckout = plans?.checkoutProvider === "stripe";
   const amount = plans?.effectivePricing[period];
-  const promo = plans?.promo;
   const quoteKey = plans ? `${plans.pricingVersion}/${period}/${amount}` : null;
   const agreed = quoteKey !== null && agreedQuote === quoteKey;
 
@@ -184,7 +183,6 @@ function CheckoutPage() {
                       period: status.subscription!.period === "MONTHLY" ? t("month") : t("year"),
                     })}
               </p>
-              {status?.subscription?.launchPriceLocked && <LaunchPriceLocked />}
               <Link href="/upgrade" className="mt-2 inline-block text-brand hover:underline">
                 {t("Manage your subscription →")}
               </Link>
@@ -224,7 +222,6 @@ function CheckoutPage() {
           ) : (
             <div className="sm:grid sm:grid-cols-5 sm:items-start sm:gap-6">
               <div className="space-y-4 sm:col-span-3">
-                {promo && <LaunchOffer promo={promo} />}
                 {isPro && (
                   <div className="oj-card border-verdict-ac/40 p-2.5 text-xs text-ink-300">
                     {status?.planExpiresAt
@@ -240,7 +237,7 @@ function CheckoutPage() {
                     setAgreedQuote(null);
                     router.replace(`/upgrade/checkout?period=${next}`, { scroll: false });
                   }} />
-                  <BillingPriceDetails period={period} prices={plans.effectivePricing} promo={plans.promo} pricing={plans.pricing} />
+                  <BillingPriceDetails period={period} prices={plans.effectivePricing} />
                 </div>
 
                 <div className="flex items-start gap-2.5 px-1 py-2">

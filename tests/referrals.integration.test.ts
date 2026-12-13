@@ -36,8 +36,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("invite rewards with real Post
   const users: string[] = [], problems: string[] = [];
   const suffix = randomUUID().replace(/-/g, "").slice(0, 10);
   const billing = new BillingService();
-  const notifications = { create: vi.fn() };
-  const auth = new AuthService({} as never, notifications as never, {} as never);
+  const auth = new AuthService({} as never, {} as never);
   let problemId: string;
   let counter = 0;
 

@@ -2,10 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import Stripe from "stripe";
 import { prisma, type Payment, type Prisma } from "@oj/db";
-import { accessAfterRefund, refundDeadline, REFUND_POLICY_VERSION, type BillingPeriod, type EcpayCreateDto } from "@oj/shared";
+import { accessAfterRefund, billingCatalog, refundDeadline, REFUND_POLICY_VERSION, type BillingPeriod, type EcpayCreateDto } from "@oj/shared";
 import { StripeGateway } from "./stripe.gateway";
 import { STRIPE_EVENTS } from "./stripe.config";
-import { currentBillingCatalog } from "./pricing.config";
 import { applyBankedReferralRewards } from "../referrals/referral-engine";
 
 const idOf = (value: string | { id: string } | null | undefined) => typeof value === "string" ? value : value?.id;
@@ -23,7 +22,7 @@ export class StripeBillingService {
       await lockUser(tx, userId);
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
       if (user.deletionRequestedAt || user.role === "ADMIN" || user.isStudent) throw new BadRequestException("This account cannot purchase Pro");
-      const catalog = currentBillingCatalog(), amountNtd = catalog.effectivePricing[period];
+      const catalog = billingCatalog(), amountNtd = catalog.effectivePricing[period];
       if (quote.expectedAmountNtd !== amountNtd || quote.pricingVersion !== catalog.pricingVersion) throw new ConflictException({ code: "PRICE_CHANGED", message: "Pricing changed. Review the current price and confirm again." });
       if (await tx.subscription.findFirst({ where: { userId, status: "ACTIVE" } })) throw new ConflictException("You already have an active subscription.");
       if (await tx.refundRequest.findFirst({ where: { userId, status: { not: "COMPLETED" } } })) throw new ConflictException("Resolve the pending refund before purchasing again.");

@@ -131,7 +131,6 @@ export const batch3Dictionary: Record<string, string> = {
   "You'll keep Pro until your paid period ends, then switch to Free automatically — nothing else to do.":
     "你會保留 Pro 直到付費期限結束，之後自動切換回免費方案——不需要再做任何事。",
   "Stay on Free Plan": "維持免費方案",
-  "{pct}% off — first month": "首月 {pct}% 折扣",
   "month": "月",
   "year": "年",
   "Subscribed — renews on {date}": "已訂閱——將於 {date} 續訂",
@@ -184,7 +183,6 @@ export const batch3Dictionary: Record<string, string> = {
   "We auto-renew your card every {period} until you cancel.": "我們會每{period}自動扣款，直到你取消為止。",
   "Order summary": "訂單明細",
   "judge. Pro ({period})": "judge. Pro（{period}）",
-  "Launch promo ({pct}% off)": "上線優惠（{pct}% 折扣）",
   "Total due today": "今日應付金額",
   "Billed every {period} · renews automatically until you cancel from your account. Request a full refund within 7 days of your first payment.":
     "每{period}扣款一次，會自動續訂，直到你在帳號中取消為止。首次付款後 7 天內可申請全額退款。",
@@ -192,11 +190,6 @@ export const batch3Dictionary: Record<string, string> = {
   "Subscribe — NT${amount}/{period}": "訂閱 — NT${amount}/{period}",
   "Secure checkout via ECPay — Taiwan's leading payment gateway": "透過 ECPay 安全結帳——台灣領先的金流服務",
 
-  // --- components/PromoBanner.tsx ---
-  "We just launched! Get Pro at": "我們剛上線！取得 Pro 享",
-  "{pct}% off": "{pct}% 折扣",
-  "through {date}.": "，優惠至 {date}。",
-  "Claim discount →": "領取優惠 →",
   "Dismiss": "關閉",
 
   // --- app/submissions/page.tsx ---

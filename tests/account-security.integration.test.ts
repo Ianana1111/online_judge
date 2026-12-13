@@ -42,7 +42,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("account recovery and MFA with
     const url = new URL(process.env.DATABASE_URL ?? "invalid:");
     if (url.hostname !== "127.0.0.1" || url.port !== "55432" || url.pathname !== "/oj_test" || process.env.REDIS_URL !== "redis://127.0.0.1:56379") throw new Error("Disposable services required");
     vi.stubEnv("ACCOUNT_SECURITY_KEY", randomBytes(32).toString("hex"));
-    redis = createRedisConnection(); service = new AccountSecurityService(mail as never, redis); auth = new AuthService(tokens, {} as never, redis); mfa = new MfaService(auth, tokens, redis);
+    redis = createRedisConnection(); service = new AccountSecurityService(mail as never, redis); auth = new AuthService(tokens, redis); mfa = new MfaService(auth, tokens, redis);
     passwordHash = await argon2.hash("correct-password", { type: argon2.argon2id });
   });
   afterAll(async () => {

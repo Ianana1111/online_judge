@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { prisma } from "../packages/db/src/index";
 import { StripeBillingService } from "../apps/api/src/billing/stripe-billing.service";
 import { BillingService } from "../apps/api/src/billing/billing.service";
-import { currentBillingCatalog } from "../apps/api/src/billing/pricing.config";
+import { billingCatalog } from "../packages/shared/src/billingPricing";
 import { stripeConfig, checkoutProvider } from "../apps/api/src/billing/stripe.config";
 const Stripe = createRequire(new URL("../apps/api/package.json", import.meta.url))("stripe");
 const sdk = new Stripe("sk_test_fixture"), secret = "whsec_fixture";
@@ -22,7 +22,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Stripe ledger with isolated P
   async function fixture() {
     const suffix = randomUUID().replaceAll("-", ""), customerId = `cus_${suffix}`, subId = `sub_${suffix}`, start = Math.floor(Date.now() / 1000), end = start + 30 * 86400;
     const user = await prisma.user.create({ data: { handle: `st_${suffix}`, email: `${suffix}@example.test`, stripeCustomerId: customerId, stripeLivemode: false } }); accounts.push(user.id);
-    const catalog = currentBillingCatalog();
+    const catalog = billingCatalog();
     const order = await prisma.payment.create({ data: { userId: user.id, method: "STRIPE", period: "MONTHLY", amountNtd: 200, merchantTradeNo: `ST${suffix}`, stripeLivemode: false, stripeProductId: "prod_fixture", pricingVersion: catalog.pricingVersion } });
     const remote = { id: subId, metadata: { application: "judge.tw", paymentId: order.id, userId: user.id }, customer: customerId, livemode: false, status: "active", created: start, start_date: start, canceled_at: null as number | null, items: { data: [{ current_period_end: end }] } };
     const makeInvoice = (id: string, first = true) => ({ id, status: "paid", billing_reason: first ? "subscription_create" : "subscription_cycle", parent: { subscription_details: { subscription: subId } }, currency: "twd", total: 20000, amount_paid: 20000, amount_remaining: 0, livemode: false, customer: customerId, created: start, status_transitions: { paid_at: start } });
@@ -61,7 +61,6 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Stripe ledger with isolated P
     await Promise.all([f.event("invoice.paid", f.invoices.first.id, { eventId }), f.event("invoice.paid", f.invoices.first.id, { eventId })]);
     expect(await prisma.payment.count({ where: { userId: f.user.id, status: "APPROVED" } })).toBe(2);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: f.user.id } })).planExpiresAt?.getTime()).toBe((f.end + 30 * 86400) * 1000);
-    vi.stubEnv("LAUNCH_PROMO_STARTS_AT", "2020-01-01T00:00:00Z"); vi.stubEnv("LAUNCH_PROMO_ENDS_AT", "2020-02-01T00:00:00Z"); vi.stubEnv("PRO_REGULAR_YEARLY_PRICE_NTD", "4000");
     await f.event("invoice.paid", f.invoices.renewal.id);
     expect((await prisma.subscription.findUniqueOrThrow({ where: { stripeSubscriptionId: f.remote.id } })).amountNtd).toBe(200);
     expect(await prisma.payment.count({ where: { userId: f.user.id, status: "APPROVED" } })).toBe(2);
@@ -155,7 +154,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Stripe ledger with isolated P
   });
   it("rejects changed quotes and reuses one pending checkout for repeated clicks", async () => {
     const f = await fixture(); await prisma.payment.delete({ where: { id: f.order.id } });
-    const catalog = currentBillingCatalog(), quote = { pricingVersion: catalog.pricingVersion, expectedAmountNtd: catalog.effectivePricing.MONTHLY };
+    const catalog = billingCatalog(), quote = { pricingVersion: catalog.pricingVersion, expectedAmountNtd: catalog.effectivePricing.MONTHLY };
     await expect(f.service.createCheckout(f.user.id, "MONTHLY", { ...quote, expectedAmountNtd: 1 })).rejects.toThrow("Pricing changed");
     const session = { id: `cs_${randomUUID()}`, status: "open", url: "https://checkout.stripe.com/c/pay/test_fixture" };
     f.api.checkout.sessions.create.mockResolvedValue(session); f.api.checkout.sessions.retrieve.mockResolvedValue(session);

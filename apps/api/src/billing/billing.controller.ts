@@ -3,6 +3,7 @@ import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import {
   adminGrantPlanSchema,
+  billingCatalog,
   adminRefundListSchema,
   resolveRefundSchema,
   type ResolveRefundDto,
@@ -16,18 +17,17 @@ import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { BillingService } from "./billing.service";
 import { RefundReconciliationService } from "./refund-reconciliation.service";
 import { checkoutProvider } from "./stripe.config";
-import { currentBillingCatalog } from "./pricing.config";
 
 @Controller("billing")
 export class BillingController {
   constructor(private readonly billing: BillingService, private readonly reconciliation: RefundReconciliationService) {}
 
-  /** Public, time-sensitive pricing. Never cache the launch offer past its fixed deadline. */
+  /** Public prices. Not cached, so a price change reaches open pages on their next load. */
   @Public()
   @Get("plans")
   @Header("Cache-Control", "no-store")
   plans() {
-    return { ...currentBillingCatalog(), checkoutProvider: checkoutProvider() };
+    return { ...billingCatalog(), checkoutProvider: checkoutProvider() };
   }
 
   @Get("me")

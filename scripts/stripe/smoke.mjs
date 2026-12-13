@@ -26,8 +26,7 @@ const signingSecret = `whsec_${randomBytes(32).toString("hex")}`;
 const env = { NODE_ENV: "test", BILLING_PROVIDER: "stripe", STRIPE_ENABLED: "true", STRIPE_MODE: "test", STRIPE_SECRET_KEY: key,
   STRIPE_WEBHOOK_SECRET: signingSecret, STRIPE_PRO_PRODUCT_ID: product.id, STRIPE_PORTAL_CONFIGURATION_ID: portal.id,
   DATABASE_URL: process.env.DATABASE_URL, REDIS_URL: process.env.REDIS_URL, WEB_ORIGIN: "http://127.0.0.1:55430", API_HOST: "127.0.0.1", API_PORT: "55440",
-  ECPAY_ENV: "sandbox", SENTRY_DSN: "", RESEND_API_KEY: "", ACCOUNT_SECURITY_KEY: randomBytes(32).toString("hex"), ADMIN_MFA_REQUIRED: "false",
-  LAUNCH_PROMO_STARTS_AT: "", LAUNCH_PROMO_ENDS_AT: "", PRO_REGULAR_YEARLY_PRICE_NTD: "" };
+  ECPAY_ENV: "sandbox", SENTRY_DSN: "", RESEND_API_KEY: "", ACCOUNT_SECURITY_KEY: randomBytes(32).toString("hex"), ADMIN_MFA_REQUIRED: "false" };
 if (process.env.STRIPE_WRITE_LOCAL_ENV === "1") {
   const path = new URL("../../.env.stripe.local", import.meta.url);
   await writeFile(path, "# TEST ONLY. Webhook secret below is for signed local replay, not a registered endpoint.\n" + Object.entries(env).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join("\n") + "\n", { mode: 0o600 });

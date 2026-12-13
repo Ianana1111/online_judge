@@ -5,7 +5,7 @@ import { batch4Dictionary } from "./dict/batch4";
 import { batch5Dictionary } from "./dict/batch5";
 import { problemStatsDictionary } from "./dict/problemStats";
 import { submissionFeedDictionary } from "./dict/submissionFeed";
-import { billingLaunchDictionary } from "./dict/billingLaunch";
+import { billingDictionary } from "./dict/billing";
 import { referralsDictionary } from "./dict/referrals";
 
 /**
@@ -197,7 +197,7 @@ export const dictionary: Record<string, string> = {
   ...batch3Dictionary,
   ...batch4Dictionary,
   ...batch5Dictionary,
-  ...billingLaunchDictionary,
+  ...billingDictionary,
   ...problemStatsDictionary,
   ...submissionFeedDictionary,
   ...referralsDictionary,

@@ -8,7 +8,6 @@ import Providers from "@/components/Providers";
 import NavBar from "@/components/NavBar";
 import Footer from "@/components/Footer";
 import PageviewTracker from "@/components/PageviewTracker";
-import PromoBanner from "@/components/PromoBanner";
 import ActiveExamBanner from "@/components/ActiveExamBanner";
 import ProfileSetupGate from "@/components/ProfileSetupGate";
 import PendingDeletionGate from "@/components/PendingDeletionGate";
@@ -112,7 +111,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <Providers>
           <a href="#main-content" className="sr-only z-[100] rounded-md bg-ink-900 px-4 py-3 text-ink-100 focus:not-sr-only focus:fixed focus:left-4 focus:top-3">跳到主要內容 / Skip to content</a>
           <PageviewTracker />
-          <PromoBanner />
           <ActiveExamBanner />
           <NavBar />
           <ProfileSetupGate />
