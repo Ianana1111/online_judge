@@ -1,9 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import type { OpsFailure } from "@oj/shared";
 import { classifyCodexFailure, RunnerFailure, type CodexOptions } from "./codex.js";
 
@@ -70,6 +72,26 @@ export function classifyAgyFailure(message: string): OpsFailure {
   return classifyCodexFailure(message);
 }
 
+/** macOS looks for the keychain under HOME. Without one there, every hourly token refresh opens a
+ * "Keychain Not Found" dialog on the owner's screen. Give the JudgeOps home its own keychain and unlock it
+ * (it locks on restart), so agy never prompts and never touches the owner's login keychain. The password sits
+ * beside it, readable only by the owner: the same protection as agy's own token file in this home. */
+async function prepareAgyKeychain(home: string) {
+  if (process.platform !== "darwin" || resolvePath(home) === resolvePath(homedir())) return;
+  const directory = join(home, "Library", "Keychains");
+  const keychain = join(directory, "login.keychain-db"), passwordFile = join(home, "keychain-password");
+  const security = (...args: string[]) => promisify(execFile)("/usr/bin/security", args, { env: agyEnvironment(home), timeout: 10_000 });
+  const exists = await access(keychain).then(() => true, () => false);
+  if (!exists) {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const password = randomBytes(24).toString("hex");
+    await writeFile(passwordFile, password, { mode: 0o600 });
+    await security("create-keychain", "-p", password, keychain);
+    await security("set-keychain-settings", keychain); // no auto-lock
+  }
+  await security("unlock-keychain", "-p", await readFile(passwordFile, "utf8"), keychain);
+}
+
 export async function prepareAgyHome(home = agyHome()) {
   const cli = join(home, ".gemini", "antigravity-cli"), config = join(home, ".gemini", "config");
   await mkdir(cli, { recursive: true, mode: 0o700 }); await mkdir(config, { recursive: true, mode: 0o700 });
@@ -77,6 +99,9 @@ export async function prepareAgyHome(home = agyHome()) {
   await writeFile(join(config, "mcp_config.json"), JSON.stringify({ mcpServers: {} }), { mode: 0o600 });
   await mkdir(join(config, "agents"), { recursive: true, mode: 0o700 });
   await writeFile(join(config, "agents", `${AGY_AGENT_NAME}.md`), AGY_AGENT, { mode: 0o600 });
+  // agy can still sign in from its token file, so a keychain problem must not stop JudgeOps. Never log the
+  // error itself: it contains the command line, including the password.
+  await prepareAgyKeychain(home).catch(() => console.error("JudgeOps keychain is unavailable; macOS may show a keychain dialog."));
 }
 
 function stop(child: ReturnType<typeof spawn>) {

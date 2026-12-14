@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGY_DENY_ALL, agyArgs, agyEnvironment, checkAgyAuth, classifyAgyFailure, executeAgyJson, selectedAgyModel } from "../apps/ops-runner/src/agy";
+import { AGY_DENY_ALL, agyArgs, agyEnvironment, checkAgyAuth, classifyAgyFailure, executeAgyJson, prepareAgyHome, selectedAgyModel } from "../apps/ops-runner/src/agy";
 import { buildPrompt } from "../apps/ops-runner/src/codex";
 import { opsProvider } from "../apps/ops-runner/src/provider";
 import { opsAgentOutputSchema, type OpsClaim } from "../packages/shared/src/agentOps";
@@ -88,6 +89,24 @@ describe("JudgeOps Antigravity executor", () => {
       // agy prints the same message when the Mac is offline: that must not ask the owner to sign in again.
       await expect(checkAgyAuth({ ...options, online: async () => false })).rejects.toMatchObject({ code: "EXECUTOR_ERROR" });
     }, "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.");
+  });
+  // Without a keychain under its HOME, agy makes macOS show "Keychain Not Found" at every token refresh.
+  it.runIf(process.platform === "darwin")("gives the JudgeOps home its own keychain and leaves the owner's alone", async () => {
+    const security = (home: string | undefined, ...args: string[]) => execFileSync("/usr/bin/security", args, { encoding: "utf8", env: { ...process.env, ...(home && { HOME: home }) } });
+    const ownerKeychains = () => security(undefined, "default-keychain") + security(undefined, "list-keychains");
+    const before = ownerKeychains();
+    const home = await mkdtemp(join(tmpdir(), "judgeops-keychain-test-"));
+    try {
+      await prepareAgyHome(home);
+      const keychain = join(home, "Library/Keychains/login.keychain-db");
+      expect(security(home, "default-keychain")).toContain(keychain);
+      expect((await stat(join(home, "keychain-password"))).mode & 0o777).toBe(0o600);
+      security(home, "add-generic-password", "-s", "judgeops-test", "-a", "a", "-w", "kept");
+      security(home, "lock-keychain", keychain); // what a restart does
+      await prepareAgyHome(home);
+      expect(security(home, "find-generic-password", "-s", "judgeops-test", "-w").trim()).toBe("kept");
+      expect(ownerKeychains()).toBe(before);
+    } finally { await rm(home, { recursive: true, force: true }); }
   });
   it("tells the model every list limit the validator enforces", () => {
     const item = { title: "t", detail: "d", risk: "READ_ONLY" as const };
