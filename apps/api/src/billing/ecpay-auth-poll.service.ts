@@ -122,6 +122,10 @@ export class EcpayAuthPollService implements OnModuleInit, OnModuleDestroy {
           this.logger.warn(`ECPay auth poll failed for ${payment.merchantTradeNo}: ${String(err)}`);
         }
       }
+    } catch (err) {
+      // The timer ignores this promise, so a dropped database connection would otherwise be an
+      // unhandled rejection and stop the whole API. The next cycle tries again.
+      this.logger.warn(`ECPay auth poll cycle failed: ${String(err)}`);
     } finally {
       this.running = false;
     }
