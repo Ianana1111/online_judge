@@ -148,7 +148,8 @@ test("an existing subscriber sees their saved price and the cancellation consequ
 
 test("no page announces a launch offer or a signup gift", async ({ page }) => {
   await fixture(page, { anonymous: true });
-  for (const path of ["/", "/pricing", "/upgrade", "/faq", "/refund", "/register"]) {
+  // /pricing only redirects to /upgrade, and that redirect can interrupt the next page.goto.
+  for (const path of ["/", "/upgrade", "/faq", "/refund", "/register"]) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
     const text = await page.locator("body").innerText();

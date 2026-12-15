@@ -1,7 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./tests/e2e", timeout: 60_000, expect: { timeout: 10_000 }, fullyParallel: false, workers: 1,
-  use: { baseURL: "http://127.0.0.1:55430", locale: "zh-TW", trace: "retain-on-failure", screenshot: "only-on-failure" },
+  // Reduced motion turns off the site's smooth scrolling. While a scroll is still animating, a slow runner
+  // presses on a button and releases on whatever has moved under it, so the click is lost.
+  use: { baseURL: "http://127.0.0.1:55430", locale: "zh-TW", contextOptions: { reducedMotion: "reduce" }, trace: "retain-on-failure", screenshot: "only-on-failure" },
   projects: [{ name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 1000 } } },
     { name: "mobile", use: { ...devices["Pixel 7"], defaultBrowserType: "chromium", viewport: { width: 390, height: 844 } } },
     ...(process.env.CROSS_BROWSER_E2E === "1" ? [

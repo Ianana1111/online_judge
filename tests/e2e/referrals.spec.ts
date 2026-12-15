@@ -10,6 +10,8 @@ const API = "http://127.0.0.1:55440";
 const INTERNAL_TOKEN = "local-e2e-judge-callback";
 
 async function expectAccessible(page: Page, label: string) {
+  // Next streams <title> separately, so it can arrive after the content; axe reports a page without one.
+  await expect(page).toHaveTitle(/\S/);
   const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   expect.soft(axe.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) })), label).toEqual([]);
   expect.soft(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 2), `${label}: no horizontal overflow`).toBe(false);

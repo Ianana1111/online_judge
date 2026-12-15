@@ -26,6 +26,7 @@ async function audit(page: Page) {
 }
 for (const theme of ["dark", "light"]) test(`collections: responsive design, search, empty state and detail (${theme})`, async ({ page }, info) => {
   await mock(page); await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme);
+  await page.emulateMedia({ reducedMotion: "no-preference" }); // smooth scrolling to a section is part of this test
   await page.goto("/collections"); await expect(page.getByRole("heading", { name: "CPE 必考 49 題" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "考試專區", exact: true })).toBeVisible(); await expect(page.getByRole("heading", { name: "主題專區", exact: true })).toBeVisible();
   await expect(page.getByText("核心必考清單", { exact: true })).toBeVisible();

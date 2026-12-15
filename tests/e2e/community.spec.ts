@@ -24,6 +24,8 @@ async function mock(page: Page, admin = false) {
   return writes;
 }
 async function accessibility(page: Page) {
+  // Next streams <title> separately, so it can arrive after the content; axe reports a page without one.
+  await expect(page).toHaveTitle(/\S/);
   const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   expect(result.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => ({ target: n.target, summary: n.failureSummary })) }))).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
