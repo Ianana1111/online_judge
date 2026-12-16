@@ -27,4 +27,12 @@ describe("external service costs", () => {
     expect(data).not.toHaveProperty("amountMinor");
     expect(() => vercelSnapshot({ services: [] })).toThrow();
   });
+  // Vercel CLI 69 changed the report: a single list cost per service and the plan's usage credit.
+  it("reads the current Vercel report: the plan fee is billed, usage only beyond the included credit", () => {
+    const report = (usage: number) => ({ context: "Test", costUnit: "USD", period: { from: "2026-11-26T08:00:00Z", to: "2026-12-26T08:00:00Z" }, creditBalance: { cadence: "monthly", currency: "USD", allocated: 20, used: usage, remaining: 20 - usage },
+      totals: { cost: 20 + usage }, services: [{ name: "Pro", category: "subscription", cost: 20 }, { name: "Sandbox", category: "usage", cost: usage }, { name: "Edge Requests", category: "usage", cost: null }] });
+    expect(vercelSnapshot(report(2.16))).toMatchObject({ usageMinor: 2216, billedMinor: 2000, breakdown: [{ label: "Pro", amountMinor: 2000 }, { label: "Sandbox", amountMinor: 216 }] });
+    expect(vercelSnapshot(report(25))).toMatchObject({ usageMinor: 4500, billedMinor: 2500 });
+    expect(vercelSnapshot({ ...report(1), creditBalance: null })).toMatchObject({ billedMinor: null });
+  });
 });
